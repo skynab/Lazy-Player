@@ -56,6 +56,22 @@ CREATE VIRTUAL TABLE track_search USING fts5(
   title, artist, album, tokenize = 'unicode61 remove_diacritics 2');
 )";
 
+// A cover's name contains its size, so a browser never shows an old cover that had the same id.
+#define ARTWORK_NAME "ifnull((SELECT w.id || '-' || length(w.jpeg) FROM artwork w WHERE w.id = a.artwork_id), '')"
+
+std::string trackQuery(const std::string& rest) {
+    return "SELECT t.id, t.title, t.artist, t.album, t.path, t.disc, t.track, t.duration_ms,"
+           " ifnull(t.album_id, 0), " ARTWORK_NAME ", t.available AND t.status = 'ok'"
+           " FROM tracks t LEFT JOIN albums a ON a.id = t.album_id " + rest;
+}
+
+std::string albumQuery(const std::string& where) {
+    return "SELECT a.id, a.title, r.name, a.year, count(*), max(1, count(DISTINCT max(t.disc, 1))),"
+           " sum(t.duration_ms), " ARTWORK_NAME
+           " FROM albums a JOIN artists r ON r.id = a.artist_id JOIN tracks t ON t.album_id = a.id " +
+           where + " GROUP BY a.id ORDER BY r.sort, a.year, a.sort";
+}
+
 struct FoundFile {
     fs::path path;
     std::int64_t size = 0;
@@ -272,7 +288,10 @@ struct Library::Impl {
             SQLite::Transaction change(db);
             for (std::size_t i = 0; i < count; ++i) save(folder, toRead[start + i], records[i]);
             change.commit();
-            if (progress) progress(static_cast<int>(start + count), static_cast<int>(toRead.size()));
+            if (progress && !progress(static_cast<int>(start + count), static_cast<int>(toRead.size()))) {
+                result.stopped = true;
+                return;
+            }
         }
     }
 
@@ -319,7 +338,7 @@ struct Library::Impl {
         change.commit();
     }
 
-    void updateArtwork() {
+    void updateArtwork(const Progress& progress, ScanResult& result) {
         struct Job {
             std::int64_t album = 0;
             bool lookInside = false;
@@ -367,6 +386,10 @@ struct Library::Impl {
                 run("UPDATE albums SET artwork_checked = 1 WHERE id = ?", job.album);
             }
             change.commit();
+            if (progress && !progress(0, 0)) {
+                result.stopped = true;
+                return;
+            }
         }
         db.exec("DELETE FROM artwork WHERE id NOT IN"
                 " (SELECT artwork_id FROM albums WHERE artwork_id IS NOT NULL)");
@@ -378,7 +401,20 @@ struct Library::Impl {
             out.push_back({rows.getColumn(0).getInt64(), rows.getColumn(1).getString(),
                            rows.getColumn(2).getString(), rows.getColumn(3).getString(),
                            rows.getColumn(4).getString(), rows.getColumn(5).getInt(),
-                           rows.getColumn(6).getInt(), rows.getColumn(7).getInt64()});
+                           rows.getColumn(6).getInt(), rows.getColumn(7).getInt64(),
+                           rows.getColumn(8).getInt64(), rows.getColumn(9).getString(),
+                           rows.getColumn(10).getInt() != 0});
+        rows.reset();
+        return out;
+    }
+
+    static std::vector<AlbumSummary> readAlbums(SQLite::Statement& rows) {
+        std::vector<AlbumSummary> out;
+        while (rows.executeStep())
+            out.push_back({rows.getColumn(0).getInt64(), rows.getColumn(1).getString(),
+                           rows.getColumn(2).getString(), rows.getColumn(3).getInt(), rows.getColumn(4).getInt(),
+                           rows.getColumn(5).getInt(), rows.getColumn(6).getInt64(),
+                           rows.getColumn(7).getString()});
         rows.reset();
         return out;
     }
@@ -421,16 +457,24 @@ std::vector<std::string> Library::folders() const {
     return out;
 }
 
+void Library::removeFolder(const std::string& folder) {
+    SQLite::Transaction change(impl_->db);
+    impl_->run("DELETE FROM folders WHERE path = ?", folder);  // its tracks go with it
+    change.commit();
+    impl_->regroup();
+}
+
 ScanResult Library::scan(const Progress& progress) {
     ScanResult result;
     std::vector<std::pair<std::int64_t, std::string>> list;
     auto& rows = impl_->query("SELECT id, path FROM folders ORDER BY id");
     while (rows.executeStep()) list.emplace_back(rows.getColumn(0).getInt64(), rows.getColumn(1).getString());
     rows.reset();
-    for (const auto& [id, path] : list) impl_->scanFolder(id, fromUtf8(path), result, progress);
+    for (const auto& [id, path] : list)
+        if (!result.stopped) impl_->scanFolder(id, fromUtf8(path), result, progress);
     // Always regroup: it is quick, and completes the work of an interrupted scan.
     impl_->regroup();
-    impl_->updateArtwork();
+    if (!result.stopped) impl_->updateArtwork(progress, result);
     return result;
 }
 
@@ -441,23 +485,71 @@ LibraryCounts Library::counts() const {
 }
 
 std::vector<AlbumSummary> Library::albums() const {
-    std::vector<AlbumSummary> out;
+    return Impl::readAlbums(impl_->query(albumQuery("")));
+}
+
+std::optional<AlbumSummary> Library::album(std::int64_t id) const {
+    auto found = Impl::readAlbums(impl_->query(albumQuery("WHERE a.id = ?"), id));
+    return found.empty() ? std::nullopt : std::optional(std::move(found.front()));
+}
+
+std::vector<AlbumSummary> Library::artistAlbums(std::int64_t artist) const {
+    return Impl::readAlbums(impl_->query(
+        albumQuery("WHERE a.artist_id = ?1 OR a.id IN (SELECT x.album_id FROM tracks x"
+                   " JOIN track_artists y ON y.track_id = x.id WHERE y.artist_id = ?1)"), artist));
+}
+
+std::vector<AlbumSummary> Library::genreAlbums(std::int64_t genre) const {
+    return Impl::readAlbums(impl_->query(
+        albumQuery("WHERE a.id IN (SELECT x.album_id FROM tracks x"
+                   " JOIN track_genres y ON y.track_id = x.id WHERE y.genre_id = ?)"), genre));
+}
+
+std::vector<ArtistSummary> Library::artists() const {
+    std::vector<ArtistSummary> out;
     auto& rows = impl_->query(
-        "SELECT a.id, a.title, r.name, a.year, count(*), max(1, count(DISTINCT max(t.disc, 1))),"
-        " a.artwork_id IS NOT NULL FROM albums a JOIN artists r ON r.id = a.artist_id"
-        " JOIN tracks t ON t.album_id = a.id GROUP BY a.id ORDER BY r.sort, a.year, a.sort");
+        "SELECT r.id, r.name, (SELECT count(*) FROM albums a WHERE a.artist_id = r.id),"
+        " (SELECT count(*) FROM track_artists x WHERE x.artist_id = r.id) FROM artists r ORDER BY r.sort");
     while (rows.executeStep())
-        out.push_back({rows.getColumn(0).getInt64(), rows.getColumn(1).getString(), rows.getColumn(2).getString(),
-                       rows.getColumn(3).getInt(), rows.getColumn(4).getInt(), rows.getColumn(5).getInt(),
-                       rows.getColumn(6).getInt() != 0});
+        out.push_back({rows.getColumn(0).getInt64(), rows.getColumn(1).getString(), rows.getColumn(2).getInt(),
+                       rows.getColumn(3).getInt()});
+    rows.reset();
+    return out;
+}
+
+std::vector<GenreSummary> Library::genres() const {
+    std::vector<GenreSummary> out;
+    auto& rows = impl_->query(
+        "SELECT g.id, g.name, count(DISTINCT t.album_id) AS n FROM genres g JOIN track_genres x ON x.genre_id = g.id"
+        " JOIN tracks t ON t.id = x.track_id GROUP BY g.id HAVING n > 0 ORDER BY g.key");
+    while (rows.executeStep())
+        out.push_back({rows.getColumn(0).getInt64(), rows.getColumn(1).getString(), rows.getColumn(2).getInt()});
     rows.reset();
     return out;
 }
 
 std::vector<TrackSummary> Library::albumTracks(std::int64_t album) const {
     return Impl::readTracks(impl_->query(
-        "SELECT id, title, artist, album, path, disc, track, duration_ms FROM tracks WHERE album_id = ?"
-        " ORDER BY max(disc, 1), track = 0, track, path", album));
+        trackQuery("WHERE t.album_id = ? ORDER BY max(t.disc, 1), t.track = 0, t.track, t.path"), album));
+}
+
+std::vector<TrackSummary> Library::artistTracks(std::int64_t artist) const {
+    return Impl::readTracks(impl_->query(
+        trackQuery("WHERE t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?)"
+                   " ORDER BY a.year, a.sort, max(t.disc, 1), t.track, t.path"), artist));
+}
+
+std::vector<TrackSummary> Library::tracks(int offset, int limit) const {
+    return Impl::readTracks(impl_->query(
+        trackQuery("ORDER BY t.title COLLATE NOCASE, t.id LIMIT ? OFFSET ?"), limit, offset));
+}
+
+std::vector<TrackSummary> Library::tracksById(const std::vector<std::int64_t>& ids) const {
+    std::vector<TrackSummary> out;
+    for (const auto id : ids)
+        for (auto& track : Impl::readTracks(impl_->query(trackQuery("WHERE t.id = ?"), id)))
+            out.push_back(std::move(track));
+    return out;
 }
 
 std::vector<TrackSummary> Library::search(const std::string& text, int limit) const {
@@ -474,14 +566,13 @@ std::vector<TrackSummary> Library::search(const std::string& text, int limit) co
     }
     if (match.empty()) return {};
     return Impl::readTracks(impl_->query(
-        "SELECT t.id, t.title, t.artist, t.album, t.path, t.disc, t.track, t.duration_ms"
-        " FROM track_search s JOIN tracks t ON t.id = s.rowid WHERE track_search MATCH ?"
-        " ORDER BY s.rank LIMIT ?", match, limit));
+        trackQuery("JOIN track_search s ON s.rowid = t.id WHERE track_search MATCH ? ORDER BY s.rank LIMIT ?"),
+        match, limit));
 }
 
-std::string Library::artwork(std::int64_t album) const {
-    auto& rows = impl_->query(
-        "SELECT w.jpeg FROM albums a JOIN artwork w ON w.id = a.artwork_id WHERE a.id = ?", album);
+std::string Library::artwork(const std::string& name) const {
+    auto& rows = impl_->query("SELECT jpeg FROM artwork WHERE id || '-' || length(jpeg) = ? AND id = CAST(? AS INTEGER)",
+                              name, name);
     std::string out = rows.executeStep() ? rows.getColumn(0).getString() : std::string();
     rows.reset();
     return out;

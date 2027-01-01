@@ -1,0 +1,69 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "audio/queue.h"
+#include "core/library.h"
+
+namespace lazy {
+
+struct ScanStatus {
+    bool running = false;
+    int done = 0, total = 0;
+    std::uint64_t version = 1;  // changes when the library's contents may have
+    std::string problem;        // what went wrong in the last scan, or ""
+};
+
+// The library, shared safely between threads, with scanning in the background.
+// Also knows files that were opened directly; those have negative ids.
+class Catalog {
+public:
+    explicit Catalog(const std::filesystem::path& dataFolder);
+    ~Catalog();
+    Catalog(const Catalog&) = delete;
+    Catalog& operator=(const Catalog&) = delete;
+
+    // Runs "use" with exclusive access to the library.
+    template <typename Use>
+    auto read(const Use& use) const {
+        std::scoped_lock lock(mutex_);
+        return use(static_cast<const Library&>(library_));
+    }
+
+    std::optional<std::int64_t> openFile(const std::filesystem::path& file);  // nullopt if unreadable
+    std::vector<TrackSummary> tracks(const std::vector<std::int64_t>& ids) const;
+    std::optional<TrackSummary> track(std::int64_t id) const;
+
+    bool addFolder(const std::filesystem::path& folder);
+    bool removeFolder(const std::string& folder);  // false while a scan is running
+    void startScan();  // if one is running, it is followed by another
+    ScanStatus status() const;
+
+private:
+    void scanLoop();
+
+    std::filesystem::path database_;
+    mutable std::mutex mutex_;  // guards library_ and opened_
+    Library library_;
+    std::vector<TrackSummary> opened_;
+
+    mutable std::mutex scanMutex_;  // guards the members below
+    ScanStatus status_;
+    bool scanAgain_ = false;
+    std::thread scanner_;
+    std::atomic<bool> stopping_ = false;
+};
+
+// True if the host's audio engine can play this track now.
+bool isPlayable(const TrackSummary& track);
+
+// Leaves out tracks that cannot be played. "start" is moved to match.
+std::vector<QueueItem> queueItems(const std::vector<TrackSummary>& tracks, std::size_t* start = nullptr);
+
+}  // namespace lazy

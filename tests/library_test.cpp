@@ -219,15 +219,15 @@ TEST_CASE("covers come from tags first, then from image files") {
     library.scan();
     std::map<std::string, AlbumSummary> albums;
     for (const auto& album : library.albums()) albums[album.title] = album;
-    CHECK(albums["Inside"].hasArtwork);
-    CHECK(albums["Beside"].hasArtwork);
-    CHECK_FALSE(albums["None"].hasArtwork);
-    CHECK(library.artwork(albums["Inside"].id).starts_with("\xFF\xD8"));
+    CHECK_FALSE(albums["Inside"].artwork.empty());
+    CHECK_FALSE(albums["Beside"].artwork.empty());
+    CHECK(albums["None"].artwork.empty());
+    CHECK(library.artwork(albums["Inside"].artwork).starts_with("\xFF\xD8"));
 
     // A cover added later is noticed even though no music changed.
     std::ofstream(music.root / "A/None/cover.jpg", std::ios::binary) << *makeThumbnail(picture(50, 30));
     library.scan();
-    CHECK(library.artwork(albums["None"].id).starts_with("\xFF\xD8"));
+    CHECK(library.artwork(library.album(albums["None"].id)->artwork).starts_with("\xFF\xD8"));
     CHECK_FALSE(makeThumbnail("not an image"));
 }
 
@@ -276,4 +276,50 @@ TEST_CASE("scanning never changes the music files") {
     library.scan();
     CHECK(read() == before);
     CHECK(fs::last_write_time(path) == time);
+}
+
+TEST_CASE("browses by artist and genre, and looks up tracks in order") {
+    Music music;
+    music.add("1.mp3", {{"TITLE", "b"}, {"ARTIST", "Solo"}, {"ALBUM", "X"}, {"GENRE", "Rock"}});
+    music.add("2.mp3", {{"TITLE", "A"}, {"ARTIST", "Guest"}, {"ALBUMARTIST", "Solo"}, {"ALBUM", "X"}});
+    music.add("3.mp3", {{"TITLE", "c"}, {"ARTIST", "Other"}, {"ALBUM", "Y"}, {"GENRE", "Jazz"}});
+    Library library(music.database());
+    REQUIRE(library.addFolder(music.root));
+    library.scan();
+    std::map<std::string, ArtistSummary> artists;
+    for (const auto& artist : library.artists()) artists[artist.name] = artist;
+    REQUIRE(artists.size() == 3);
+    CHECK(artists["Solo"].albums == 1);
+    CHECK(artists["Guest"].albums == 0);
+    REQUIRE(library.artistAlbums(artists["Guest"].id).size() == 1);
+    CHECK(library.artistAlbums(artists["Guest"].id)[0].title == "X");
+    CHECK(library.artistTracks(artists["Guest"].id).size() == 1);
+    REQUIRE(library.genres().size() == 2);
+    CHECK(library.genreAlbums(library.genres()[0].id).at(0).title == "Y");
+
+    const auto all = library.tracks(0, 10);
+    REQUIRE(all.size() == 3);
+    CHECK(all[0].title == "A");
+    CHECK(all[1].title == "b");
+    CHECK(library.tracks(2, 10).size() == 1);
+    const auto chosen = library.tracksById({all[2].id, 9999, all[0].id, all[2].id});
+    REQUIRE(chosen.size() == 3);
+    CHECK(chosen[0].title == "c");
+    CHECK(chosen[1].title == "A");
+    CHECK_FALSE(library.album(9999));
+}
+
+TEST_CASE("a folder can be removed, and a stopped scan continues later") {
+    Music music;
+    music.add("A/B/01 - One.mp3");
+    Library library(music.database());
+    REQUIRE(library.addFolder(music.root));
+    CHECK(library.scan([](int, int) { return false; }).stopped);
+    CHECK(library.scan().unchanged == 1);
+    CHECK(library.albums().size() == 1);
+    library.removeFolder(library.folders().at(0));
+    CHECK(library.folders().empty());
+    CHECK(library.counts().tracks == 0);
+    CHECK(library.counts().albums == 0);
+    CHECK(fs::exists(music.root / "A/B/01 - One.mp3"));
 }

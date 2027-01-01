@@ -1,10 +1,10 @@
 #pragma once
-#include <filesystem>
 #include <memory>
 #include <string>
 
 namespace lazy {
 
+class Catalog;
 class Player;
 
 struct ServerOptions {
@@ -13,10 +13,10 @@ struct ServerOptions {
     bool trustThisComputer = true;  // tests turn this off to act like another device
 };
 
-// Serves the web interface, the API and the audio file.
+// Serves the web interface, the API, and the music itself.
 class Server {
 public:
-    Server(Player& player, std::filesystem::path track, ServerOptions options);
+    Server(Player& player, Catalog& catalog, ServerOptions options);
     ~Server();
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dependencies } from '../../third_party/dependencies.json';
+  import { dependencies } from '../../../third_party/dependencies.json';
 
   const groups = [
     { kind: 'shipped', title: 'Included in Lazy Player' },

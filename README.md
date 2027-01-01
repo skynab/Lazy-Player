@@ -2,10 +2,14 @@
 
 An at-home music player. One computer holds the music; other devices in the house can play it from a browser.
 
-This is an early version; see the [plan](docs/PLAN.md). Two parts work so far, and are not connected yet:
+This is an early version; see the [plan](docs/PLAN.md). It can:
 
-- **Player:** opens one MP3, FLAC or WAV file, plays it on the computer, and streams it to paired phones and computers.
-- **Library:** a command that scans music folders and organises them into albums. Browsing them in the player comes next.
+- scan music folders and sort them by album, artist and genre, even when tags are messy
+- play MP3, FLAC and WAV files with no gap between tracks, with a queue, shuffle and repeat
+- search the library, and remember the queue for next time
+- play on another computer or phone in the house, in its browser
+
+WMA, M4A, OGG and Opus files appear in the library but cannot be played yet.
 
 ## Build
 
@@ -21,21 +25,28 @@ cmake --build --preset release
 ctest --preset release -j 4
 ```
 
-## Play a file
+## Run
 
 ```
-build/release/lazyplayer "path/to/song.flac"
+build/release/lazyplayer
 ```
+
+Choose your music folder when asked. Lazy Player only reads your music files; it never changes them. It looks for new and changed files each time it starts.
+
+You can also open a single file: `lazyplayer "path/to/song.flac"`, or drag it onto the program.
 
 | Option | Effect |
 |---|---|
 | `--share` | Lets other devices on the home network connect |
 | `--headless` | Runs without a window |
 | `--port N` | Uses another port (default 7780) |
+| `--data FOLDER` | Keeps the library in another folder |
 
-With `--share`, the window shows an address and a pairing code. Open the address on a phone on the same network and enter the code. Your firewall may ask whether to allow Lazy Player; allow it on private networks only. Traffic is not encrypted, so do not forward the port to the internet.
+With `--share`, "Other devices" in the menu shows an address and a pairing code. Open the address on a phone on the same network and enter the code. Your firewall may ask whether to allow Lazy Player; allow it on private networks only. Traffic is not encrypted, so do not forward the port to the internet.
 
-## Scan your music
+There is no gap between tracks on the host's speakers. When a browser plays the music, a short gap is possible.
+
+## Scan from the command line
 
 ```
 build/release/lazyplayer scan --list "path/to/music"
@@ -43,7 +54,7 @@ build/release/lazyplayer scan --list "path/to/music"
 
 This reads MP3, FLAC, WAV, AIFF, M4A, OGG, Opus and WMA files. It never changes them. Later, `lazyplayer scan` with no folder checks the same folders again and opens only new or changed files. Add `--attention` to list files with missing, garbled or duplicate information.
 
-The library is one file, `library.db`, in `%LOCALAPPDATA%\Lazy Player` on Windows, `~/Library/Application Support/Lazy Player` on macOS and `~/.local/share/Lazy Player` on Linux. Use `--data FOLDER` to keep it elsewhere.
+The library (`library.db`) and the queue (`session.json`) are in `%LOCALAPPDATA%\Lazy Player` on Windows, `~/Library/Application Support/Lazy Player` on macOS and `~/.local/share/Lazy Player` on Linux. Use `--data FOLDER` to keep it elsewhere.
 
 ## Third-party software
 

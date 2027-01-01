@@ -79,7 +79,7 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(miniaudio_impl PUBLIC m)
 endif()
 
-add_library(lazy_audio STATIC src/audio/player.cpp)
+add_library(lazy_audio STATIC src/audio/player.cpp src/audio/queue.cpp)
 target_include_directories(lazy_audio PUBLIC src)
 target_link_libraries(lazy_audio PRIVATE miniaudio_impl)
 
@@ -89,19 +89,20 @@ target_include_directories(lazy_core PUBLIC src)
 target_include_directories(lazy_core SYSTEM PRIVATE "${STB_INCLUDE_DIR}")
 target_link_libraries(lazy_core PUBLIC Threads::Threads PRIVATE TagLib::tag SQLiteCpp)
 
-add_library(lazy_server STATIC src/server/access.cpp src/server/network.cpp
+add_library(lazy_server STATIC src/server/access.cpp src/server/catalog.cpp src/server/network.cpp
   src/server/server.cpp "${WEB_CPP}")
-target_link_libraries(lazy_server PUBLIC lazy_audio
+target_link_libraries(lazy_server PUBLIC lazy_audio lazy_core
   PRIVATE httplib::httplib nlohmann_json::nlohmann_json)
 
-add_executable(lazyplayer src/app/main.cpp src/app/scan_command.cpp src/desktop/window.cpp)
+add_executable(lazyplayer src/app/main.cpp src/app/scan_command.cpp src/app/session.cpp src/desktop/window.cpp)
 target_compile_definitions(lazyplayer PRIVATE LAZY_VERSION="${PROJECT_VERSION}")
-target_link_libraries(lazyplayer PRIVATE lazy_core lazy_server webview::core)
+target_link_libraries(lazyplayer PRIVATE lazy_core lazy_server webview::core
+  nlohmann_json::nlohmann_json)
 
 # --- Tests ----------------------------------------------------------------------
 enable_testing()
 add_executable(lazy_tests tests/main.cpp tests/library_test.cpp tests/organise_test.cpp
-  tests/player_test.cpp tests/server_test.cpp)
+  tests/player_test.cpp tests/queue_test.cpp tests/server_test.cpp src/app/session.cpp)
 target_compile_definitions(lazy_tests PRIVATE TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data")
 target_link_libraries(lazy_tests PRIVATE lazy_core lazy_server TagLib::tag doctest::doctest httplib::httplib
   nlohmann_json::nlohmann_json)
@@ -109,4 +110,5 @@ target_link_libraries(lazy_tests PRIVATE lazy_core lazy_server TagLib::tag docte
 add_test(NAME library COMMAND lazy_tests --source-file=*library_test.cpp)
 add_test(NAME organise COMMAND lazy_tests --source-file=*organise_test.cpp)
 add_test(NAME player COMMAND lazy_tests --source-file=*player_test.cpp)
+add_test(NAME queue COMMAND lazy_tests --source-file=*queue_test.cpp)
 add_test(NAME server COMMAND lazy_tests --source-file=*server_test.cpp)

@@ -95,8 +95,9 @@ int scanCommand(const std::vector<fs::path>& args) {
 
     const auto start = std::chrono::steady_clock::now();
     const auto result = library.scan([](int done, int total) {
-        std::cerr << "\rReading " << done << " of " << total << std::flush;
-        if (done == total) std::cerr << "\n";
+        if (total) std::cerr << "\rReading " << done << " of " << total << std::flush;
+        if (total && done == total) std::cerr << "\n";
+        return true;
     });
     const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
 
@@ -116,7 +117,7 @@ int scanCommand(const std::vector<fs::path>& args) {
         for (const auto& album : library.albums()) {
             std::cout << "\n" << album.artist << " - " << album.title;
             if (album.year) std::cout << " (" << album.year << ")";
-            std::cout << (album.hasArtwork ? "" : " [no cover]") << "\n";
+            std::cout << (album.artwork.empty() ? " [no cover]" : "") << "\n";
             for (const auto& t : library.albumTracks(album.id)) {
                 std::cout << "  ";
                 if (album.discs > 1) std::cout << std::max(t.disc, 1) << "-";

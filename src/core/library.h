@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,7 @@ struct ScanResult {
     int updated = 0;
     int unchanged = 0;  // not opened again
     int missing = 0;    // newly unavailable
+    bool stopped = false;  // ended early on request
     std::vector<std::string> offlineFolders;
     std::vector<std::string> unreadableFolders;
 };
@@ -24,7 +26,21 @@ struct AlbumSummary {
     int year = 0;
     int tracks = 0;
     int discs = 1;
-    bool hasArtwork = false;
+    std::int64_t durationMs = 0;
+    std::string artwork;  // names the cover, for artwork(); "" if there is none
+};
+
+struct ArtistSummary {
+    std::int64_t id = 0;
+    std::string name;
+    int albums = 0;  // albums where this is the album artist
+    int tracks = 0;  // all tracks by this artist
+};
+
+struct GenreSummary {
+    std::int64_t id = 0;
+    std::string name;
+    int albums = 0;
 };
 
 struct TrackSummary {
@@ -32,6 +48,9 @@ struct TrackSummary {
     std::string title, artist, album, path;
     int disc = 0, track = 0;
     std::int64_t durationMs = 0;
+    std::int64_t albumId = 0;  // 0 if it is not on an album
+    std::string artwork;
+    bool available = true;  // the file was there at the last scan, and is not damaged or protected
 };
 
 struct LibraryCounts {
@@ -57,16 +76,28 @@ public:
     // Returns false if the folder does not exist.
     bool addFolder(const std::filesystem::path& folder);
     std::vector<std::string> folders() const;
+    // Forgets a folder and its tracks. The files themselves are not touched.
+    void removeFolder(const std::string& folder);
 
     // Reads new and changed files, then updates albums and covers.
-    using Progress = std::function<void(int done, int total)>;
+    // The callback returns false to stop early; the next scan continues from there.
+    using Progress = std::function<bool(int done, int total)>;
     ScanResult scan(const Progress& progress = {});
 
     LibraryCounts counts() const;
     std::vector<AlbumSummary> albums() const;
+    std::optional<AlbumSummary> album(std::int64_t id) const;
+    std::vector<AlbumSummary> artistAlbums(std::int64_t artist) const;
+    std::vector<AlbumSummary> genreAlbums(std::int64_t genre) const;
+    std::vector<ArtistSummary> artists() const;
+    std::vector<GenreSummary> genres() const;
     std::vector<TrackSummary> albumTracks(std::int64_t album) const;
+    std::vector<TrackSummary> artistTracks(std::int64_t artist) const;
+    std::vector<TrackSummary> tracks(int offset, int limit) const;  // by title
+    // In the order given. Unknown ids are left out.
+    std::vector<TrackSummary> tracksById(const std::vector<std::int64_t>& ids) const;
     std::vector<TrackSummary> search(const std::string& text, int limit = 50) const;
-    std::string artwork(std::int64_t album) const;  // JPEG data, or ""
+    std::string artwork(const std::string& name) const;  // JPEG data, or ""
     std::vector<AttentionItem> needsAttention() const;
 
 private:

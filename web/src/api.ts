@@ -1,14 +1,67 @@
+export interface Track {
+  id: number;
+  title: string;
+  artist: string;
+  album: string;
+  albumId: number;
+  artwork: string;
+  disc: number;
+  track: number;
+  duration: number;
+  playable: boolean;
+}
+export interface Album {
+  id: number;
+  title: string;
+  artist: string;
+  year: number;
+  tracks: number;
+  discs: number;
+  duration: number;
+  artwork: string;
+}
+export interface Artist {
+  id: number;
+  name: string;
+  albums: number;
+  tracks: number;
+}
+export interface Genre {
+  id: number;
+  name: string;
+  albums: number;
+}
+export type Repeat = 'off' | 'all' | 'one';
+export interface QueueEntry {
+  key: number;
+  track: Track;
+}
 export interface HostState {
   isHost: boolean;
-  track: { title: string; format: string } | null;
   player: {
     available: boolean;
     playing: boolean;
     position: number;
     duration: number;
     volume: number;
+    shuffle: boolean;
+    repeat: Repeat;
+    key: number;
+    track: Track | null;
+    queueVersion: number;
+    failures: number;
+    failedTitle: string;
   };
+  library: { version: number; scanning: boolean; done: number; total: number; problem?: string };
   sharing?: { url: string; code: string };
+}
+export interface LibraryInfo {
+  folders: string[];
+  tracks: number;
+  albums: number;
+  artists: number;
+  unavailable: number;
+  attention: Record<string, string[]>;
 }
 
 export class ApiError extends Error {
@@ -36,11 +89,10 @@ async function request(path: string, body?: object): Promise<Response> {
   return response;
 }
 
-export const getState = async (): Promise<HostState> => (await request('/api/state')).json();
-
+export const get = async <T>(path: string): Promise<T> => (await request(`/api/${path}`)).json();
+export const post = async <T>(path: string, body: object = {}): Promise<T> =>
+  (await request(`/api/${path}`, body)).json();
 export const pair = (code: string) => request('/api/pair', { code });
 
-export const control = async (
-  action: 'play' | 'pause' | 'seek' | 'volume',
-  value?: number,
-): Promise<HostState> => (await request(`/api/player/${action}`, { value })).json();
+export const artworkUrl = (name: string) => `/api/artwork/${name}`;
+export const streamUrl = (track: Track) => `/api/tracks/${track.id}/stream`;

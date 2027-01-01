@@ -6,6 +6,7 @@ Status: approved, using the web-based interface. See the [README](../README.md) 
 
 - Milestone 0 is built and works on Windows. Still to check: a real phone, macOS and Linux.
 - Milestone 1 is built. Still to check: a real music collection.
+- Milestone 2 is built and works on Windows. Still to check: everyday use. Browsing by folder is not done yet, and the "choose a folder" dialog exists only on Windows; other systems use a text box.
 
 ## 1. Main design decision
 
