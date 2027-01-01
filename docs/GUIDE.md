@@ -67,6 +67,8 @@ Each device needs the code only once. To stop a device, remove it on the same pa
 
 On the **Queue** page, choose where the sound comes out: the device in your hand, or the speakers of the computer that holds the music. With the second choice, the phone is a remote control.
 
+With **This device** chosen, music keeps playing when you lock the phone, and the lock screen shows the song with its buttons. As a remote control, the phone shows nothing on its lock screen. On an Android phone, the **Queue** page can also keep the screen on while music plays. That uses more battery.
+
 On Windows, closing the window while sharing is on leaves Lazy Player running beside the clock, so that others can keep listening. Right-click its icon and choose **Quit** to stop it.
 
 To have your music ready whenever the computer is on, tick **Start Lazy Player when I sign in to Windows** on the **Other devices** page. It then opens beside the clock, without a window. Click its icon to open it.

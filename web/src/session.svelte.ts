@@ -11,6 +11,7 @@ import {
   type Repeat,
   type Track,
 } from './api';
+import { holdPlayback } from './background';
 
 // The host's state, this device's own playback, and one set of controls for both.
 class Session {
@@ -48,6 +49,7 @@ class Session {
   #level = 1; // for even volume
   // To tell when a track counts as played: after half of it, or four minutes.
   #listened = { key: 0, seconds: 0, at: 0, counted: false };
+  screenOn = $state(localStorage.getItem('screenOn') === 'yes');
   #shuffle = $state(false);
   #repeat = $state<Repeat>('off');
 
@@ -64,12 +66,19 @@ class Session {
     for (const event of ['timeupdate', 'play', 'pause', 'durationchange', 'volumechange', 'emptied'])
       this.#audio.addEventListener(event, sync);
     this.#audio.addEventListener('timeupdate', () => this.#countPlay());
+    this.#audio.addEventListener('play', () => holdPlayback(true));
+    this.#audio.addEventListener('pause', () => {
+      if (!this.#audio.ended) holdPlayback(false); // a song that ends also "pauses"
+    });
+    for (const event of ['play', 'pause', 'seeked', 'durationchange'])
+      this.#audio.addEventListener(event, () => this.#showPosition());
     this.#audio.addEventListener('ended', () => {
       this.#listened.key = 0;
       if (this.#repeat === 'one') void this.#start(this.#key);
       else this.#step(1);
     });
     this.#audio.addEventListener('error', () => {
+      holdPlayback(false);
       if (this.#audio.src) this.error = `“${this.track?.title ?? 'This track'}” could not be played on this device.`;
     });
     if ('mediaSession' in navigator) {
@@ -77,6 +86,7 @@ class Session {
       navigator.mediaSession.setActionHandler('pause', () => void this.toggle(false));
       navigator.mediaSession.setActionHandler('nexttrack', () => void this.next());
       navigator.mediaSession.setActionHandler('previoustrack', () => void this.previous());
+      navigator.mediaSession.setActionHandler('seekto', (e) => void this.seek(e.seekTime ?? 0));
     }
   }
 
@@ -318,6 +328,11 @@ class Session {
     this.#here.volume = value;
   }
 
+  setScreenOn(on: boolean) {
+    this.screenOn = on;
+    localStorage.setItem('screenOn', on ? 'yes' : 'no');
+  }
+
   async toggleShuffle() {
     if (this.onHost) return this.#send('player/shuffle', { value: !this.shuffle });
     this.#shuffle = !this.#shuffle;
@@ -380,7 +395,16 @@ class Session {
     }
   }
 
-  #load(key: number) {
+  // Tells the lock screen how far the song is.
+  #showPosition() {
+    const { duration, currentTime, paused, ended } = this.#audio;
+    if (!('mediaSession' in navigator) || !(duration > 0 && duration < Infinity)) return;
+    navigator.mediaSession.playbackState = paused && !ended ? 'paused' : 'playing';
+    navigator.mediaSession.setPositionState({ duration, position: Math.min(currentTime, duration) });
+  }
+
+  #load(key: number, starting = false) {
+    if (!starting) holdPlayback(false);
     this.#key = key;
     const track = this.track;
     if (track) void this.#findLevel(track);
@@ -401,7 +425,7 @@ class Session {
   }
 
   async #start(key: number) {
-    this.#load(key);
+    this.#load(key, true);
     await this.#resume();
   }
 
@@ -411,7 +435,9 @@ class Session {
       this.error = '';
     } catch (e) {
       // Starting another track interrupts this one, which is not a problem.
-      if (!(e instanceof DOMException && e.name === 'AbortError')) this.error = 'This browser could not play the track.';
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      holdPlayback(false);
+      this.error = 'This browser could not play the track.';
     }
   }
 

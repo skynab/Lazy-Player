@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Levelling } from '../api';
+  import { canKeepScreenOn } from '../background';
   import { count, time } from '../format';
   import Icon from '../parts/Icon.svelte';
   import { session } from '../session.svelte';
@@ -36,6 +37,13 @@
     {session.host?.isHost ? 'This window (streaming test)' : 'This device'}
   </label>
 </fieldset>
+
+{#if canKeepScreenOn}
+  <label class="check">
+    <input type="checkbox" checked={session.screenOn} onchange={(e) => session.setScreenOn(e.currentTarget.checked)} />
+    Keep the screen on while music plays
+  </label>
+{/if}
 
 <label class="level">
   Even volume
@@ -110,7 +118,8 @@
     padding: 0;
     font-weight: 600;
   }
-  fieldset label {
+  fieldset label,
+  .check {
     display: flex;
     gap: 10px;
     align-items: center;

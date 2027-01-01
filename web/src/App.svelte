@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { pair } from './api';
+  import { keepScreenOn } from './background';
   import PlayerBar from './parts/PlayerBar.svelte';
   import TrackMenu from './parts/TrackMenu.svelte';
   import { router } from './router.svelte';
@@ -61,6 +62,8 @@
     const stop = session.follow();
     return stop;
   });
+  const awake = $derived(session.screenOn && session.now.playing);
+  $effect(() => keepScreenOn(awake));
   $effect(() => {
     if (router.view === 'pair') void connect();
   });

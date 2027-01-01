@@ -182,7 +182,7 @@ DRM-protected WMA and M4P files cannot be played. The scanner will list them as 
 **Known limits**
 
 - Plain HTTP means no offline mode, because browsers require HTTPS for that.
-- Lock-screen controls and background playback vary between phones. Milestone 0 tests this on real devices.
+- Lock-screen controls and background playback vary between phones. Milestone 0 tests this on real devices. The first Android phone did not play from its lock screen. Chrome loses its right to play there if the sound stops between two songs, so a silent clip now plays under the music (`web/src/background.ts`). Still to check on that phone.
 - Playing the same song in several rooms in exact sync is a separate, difficult problem. It is not in version 1.
 
 ## 7. Code layout
