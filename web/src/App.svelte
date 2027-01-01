@@ -8,6 +8,7 @@
   import About from './views/About.svelte';
   import Browse from './views/Browse.svelte';
   import Devices from './views/Devices.svelte';
+  import Help from './views/Help.svelte';
   import LibraryFolders from './views/LibraryFolders.svelte';
   import Playlists from './views/Playlists.svelte';
   import Queue from './views/Queue.svelte';
@@ -90,6 +91,7 @@
           </a>
           <a href="#/share" aria-current={section === 'share' ? 'page' : undefined}>Other devices</a>
         {/if}
+        <a href="#/help" aria-current={section === 'help' ? 'page' : undefined}>Help</a>
         <a href="#/about" aria-current={section === 'about' ? 'page' : undefined}>About</a>
       </div>
     </nav>
@@ -104,6 +106,8 @@
         <Playlists />
       {:else if router.view === 'library'}
         <LibraryFolders />
+      {:else if router.view === 'help'}
+        <Help />
       {:else if router.view === 'about'}
         <About />
       {:else if router.view === 'share'}

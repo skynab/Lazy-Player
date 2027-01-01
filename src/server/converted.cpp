@@ -16,7 +16,8 @@ constexpr std::size_t kAtOnce = 2;  // leaves processor time for playing music
 // Changes when the file does. FNV-1a: this only has to tell one person's files apart.
 std::string nameFor(const fs::path& track, std::uintmax_t size, fs::file_time_type time) {
     std::uint64_t hash = 14695981039346656037u;
-    for (const char c : toUtf8(track) + "|" + std::to_string(size) + "|" + std::to_string(time.time_since_epoch().count())) {
+    for (const char c : toUtf8(track) + "|" + std::to_string(size) + "|" + 
+                            std::to_string(static_cast<std::int64_t>(time.time_since_epoch().count()))) {
         hash ^= static_cast<unsigned char>(c);
         hash *= 1099511628211u;
     }

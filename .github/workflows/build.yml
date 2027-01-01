@@ -2,6 +2,7 @@ name: build
 on:
   push:
     branches: [main, dev]
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -65,3 +66,57 @@ jobs:
       - name: Build and test
         if: runner.os != 'Windows'
         run: cmake --preset release && cmake --build --preset release && ctest --preset release -j 4 && node tools/dependencies.mjs --check --installed build/release
+
+      # Each package is installed and started, as a person would do it.
+      - name: Make and try the Windows packages
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+          cmake --build --preset release --target installer && cmake --build --preset release --target package || exit /b 1
+          for %%f in (build\release\packages\*-setup.exe) do start /wait "" "%%f" /S
+          "%LOCALAPPDATA%\Programs\Lazy Player\lazyplayer.exe" --version || exit /b 1
+          start /wait "" "%LOCALAPPDATA%\Programs\Lazy Player\uninstall.exe" /S
+      - name: Make and try the Linux package
+        if: runner.os == 'Linux'
+        run: |
+          cmake --build --preset release --target package
+          sudo apt-get install -y ./build/release/packages/*.deb
+          cd / && bash "$GITHUB_WORKSPACE/packaging/try.sh" /usr/bin/lazyplayer
+      - name: Make and try the macOS package
+        if: runner.os == 'macOS'
+        run: |
+          cmake --build --preset release --target package
+          hdiutil attach build/release/packages/*.dmg -mountpoint /tmp/lazy -nobrowse
+          cp -R "/tmp/lazy/Lazy Player.app" /Applications/
+          hdiutil detach /tmp/lazy
+          codesign --verify --deep --strict "/Applications/Lazy Player.app"
+          cd / && bash "$GITHUB_WORKSPACE/packaging/try.sh" "/Applications/Lazy Player.app/Contents/MacOS/Lazy Player"
+      # FFmpeg's licence asks for its source code to be offered beside the program.
+      - name: Keep FFmpeg's source code
+        if: runner.os == 'Linux'
+        run: cp "$VCPKG_ROOT"/downloads/ffmpeg-ffmpeg-*.tar.gz build/release/packages/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            build/release/packages/LazyPlayer-*
+            build/release/packages/ffmpeg-*
+
+  # Pushing a tag such as "v1.0.0" prepares a release. It stays a draft until a person publishes it.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [checks, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: packages, merge-multiple: true }
+      - name: Check that the tag matches the version
+        run: ls packages/LazyPlayer-"${GITHUB_REF_NAME#v}"-*
+      - run: gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag --title "Lazy Player ${GITHUB_REF_NAME#v}" --notes "See the guide in docs/GUIDE.md for how to install it."
+        env:
+          GH_TOKEN: ${{ github.token }}

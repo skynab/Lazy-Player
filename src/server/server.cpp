@@ -343,6 +343,7 @@ struct Server::Impl {
         json body{
             {"number", ++stateNumber},
             {"isHost", isHost},
+            {"version", options.version},
             {"player",
              {{"available", s.available},
               {"playing", s.playing},

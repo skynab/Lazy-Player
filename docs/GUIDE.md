@@ -1,0 +1,87 @@
+# Lazy Player guide
+
+Lazy Player plays the music files on your computer, and lets phones and other computers in your home play them too. It only reads your music. It never changes, moves or renames a file.
+
+## Installing
+
+### Windows 10 and 11
+
+Run `LazyPlayer-…-windows-setup.exe`. It installs for you only, so no administrator password is needed. To update later, run the newer setup file; your library stays.
+
+Lazy Player is not signed with a paid certificate, so Windows may say "Windows protected your PC". If you downloaded it from the project's own page, choose **More info**, then **Run anyway**.
+
+If a message says that WebView2 is missing, follow the address it shows. Windows 11 and most copies of Windows 10 already have it.
+
+### Mac
+
+Open the `.dmg` file and drag Lazy Player to your Applications folder. The first time, macOS will refuse to open it, because it is not registered with Apple. Open **System Settings**, **Privacy & Security**, scroll down and choose **Open Anyway**.
+
+### Linux
+
+For Ubuntu 24.04 and its relatives: `sudo apt install ./LazyPlayer-….deb`
+
+## First steps
+
+1. Open **Music folders** and choose the folder that holds your music.
+2. Wait for the scan. A large collection can take a few minutes the first time. You can already play what has been found.
+3. Open **Albums** and play something.
+
+New and changed files appear by themselves after a few seconds. Network drives do not always report changes, so use **Scan again** for those.
+
+## Playing
+
+- Click a song to play it and the songs after it. **Next** plays a song after the current one; **Add** puts it at the end of the queue.
+- The heart marks a favourite. The **…** button has more, such as adding the song to a playlist.
+- The space bar plays and pauses. On Windows, so do the media keys on your keyboard.
+- The queue and your place in it are kept when you close Lazy Player.
+
+Lazy Player plays MP3, FLAC, WAV, AIFF, M4A (AAC and Apple Lossless), Ogg, Opus and WMA. It cannot play copy-protected files, such as songs bought long ago from iTunes or Windows Media shops.
+
+## Playlists
+
+Make a playlist on the **Playlists** page, or with the **…** button beside a song. To bring in playlists from another program, save them there as M3U files and use **Import a playlist file** on the computer that holds the music. Songs are matched by file and folder name, so lists from an old computer usually work.
+
+## Phones and other computers
+
+1. On the computer that holds the music, open **Other devices** and choose **Turn sharing on**.
+2. If Windows asks about the firewall, allow **private networks**.
+3. On a phone, point the camera at the QR code. On a computer, open the address shown and type the code.
+
+Each device needs the code only once. To stop a device, remove it on the same page.
+
+On the **Queue** page, choose where the sound comes out: the device in your hand, or the speakers of the computer that holds the music. With the second choice, the phone is a remote control.
+
+On Windows, closing the window while sharing is on leaves Lazy Player running beside the clock, so that others can keep listening. Right-click its icon and choose **Quit** to stop it.
+
+### If a device cannot connect
+
+- Both must be on the same network. Guest networks and mobile data do not work.
+- On Windows, your home Wi-Fi must be set to **Private**: open **Settings**, **Network & internet**, then your network's properties.
+- The computer that holds the music must be awake.
+- If its address has changed, scan the QR code again.
+
+### Staying safe
+
+Use sharing on your home network only. The connection is not encrypted, so do not use it on public Wi-Fi, and do not let your router forward it to the internet.
+
+## Fixing a messy library
+
+- **An album is split, or under the wrong artist.** The tags inside the files disagree. Songs belong together when they have the same album and the same "album artist". A tag editor can correct them, and Lazy Player notices the change.
+- **Names look wrong or are missing.** See **May need a look** under **Music folders**. It lists files with missing or damaged information, and songs that are there twice.
+- **A song has no cover.** Put a picture named `folder.jpg` in the album's folder.
+
+## Your data
+
+The library, playlists and paired devices are kept apart from your music:
+
+- Windows: `%LOCALAPPDATA%\Lazy Player`
+- Mac: `~/Library/Application Support/Lazy Player`
+- Linux: `~/.local/share/Lazy Player`
+
+To move to another computer, close Lazy Player and copy this folder. Playlists remember where each file is, so your music must be in the same place there. If it is not, export your playlists first and import them on the new computer.
+
+Lazy Player does not use the internet, and it sends nothing to anyone.
+
+## Removing Lazy Player
+
+On Windows, use **Settings**, **Apps**. Your library and playlists are kept unless you tick the box to delete them. On a Mac, delete the app. On Linux, use `sudo apt remove lazyplayer`. Your music is not touched.

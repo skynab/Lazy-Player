@@ -15,6 +15,7 @@ namespace media = winrt::Windows::Media;
 constexpr UINT kTrayMessage = WM_APP + 17;
 constexpr UINT_PTR kTimer = 17;
 constexpr const wchar_t* kPortProperty = L"LazyPlayer.Port";
+constexpr WPARAM kQuitRequest = 1;
 enum Command : UINT { kOpen = 1, kToggle, kNext, kPrevious, kQuit };
 
 UINT showMessage() {
@@ -202,6 +203,11 @@ struct SystemControls::Impl {
             self.hide();
             return 0;
         }
+        if (message == showMessage() && w == kQuitRequest) {
+            self.quitting = true;
+            PostMessageW(window, WM_CLOSE, 0, 0);
+            return 0;
+        }
         if (message == showMessage()) {
             bringForward(window);
             return 0;
@@ -215,7 +221,7 @@ SystemControls::SystemControls(HWND window, WindowControls controls)
     : impl_(std::make_unique<Impl>(window, std::move(controls))) {}
 SystemControls::~SystemControls() = default;
 
-bool showRunningWindow(int port) {
+static HWND findWindow(int port) {
     struct Search {
         int port;
         HWND found = nullptr;
@@ -226,11 +232,28 @@ bool showRunningWindow(int port) {
         s.found = window;
         return FALSE;
     }, reinterpret_cast<LPARAM>(&search));
-    if (!search.found) return false;
+    return search.found;
+}
+
+bool showRunningWindow(int port) {
+    const HWND window = findWindow(port);
+    if (!window) return false;
     DWORD process = 0;
-    GetWindowThreadProcessId(search.found, &process);
+    GetWindowThreadProcessId(window, &process);
     AllowSetForegroundWindow(process);
-    return PostMessageW(search.found, showMessage(), 0, 0) != 0;
+    return PostMessageW(window, showMessage(), 0, 0) != 0;
+}
+
+bool quitRunningWindow(int port) {
+    const HWND window = findWindow(port);
+    if (!window) return true;
+    DWORD id = 0;
+    GetWindowThreadProcessId(window, &id);
+    const HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, id);
+    PostMessageW(window, showMessage(), kQuitRequest, 0);
+    const bool ended = process && WaitForSingleObject(process, 10000) == WAIT_OBJECT_0;
+    if (process) CloseHandle(process);
+    return ended;
 }
 
 }  // namespace lazy

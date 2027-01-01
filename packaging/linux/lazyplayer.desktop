@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lazy Player
+Comment=Play your music at home
+Exec=lazyplayer %f
+Icon=lazyplayer
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/flac;audio/x-wav;audio/mp4;audio/ogg;audio/x-ms-wma;audio/x-aiff;

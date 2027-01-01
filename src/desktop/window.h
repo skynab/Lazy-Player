@@ -36,6 +36,10 @@ void showError(const std::string& message);
 // Brings forward the window of a copy that is already running. Returns false if there is none.
 bool showRunningWindow(int port);
 
+// Asks such a copy to end, and waits for it. Returns false if it is still running after ten
+// seconds. The Windows installer uses this.
+bool quitRunningWindow(int port);
+
 // Shows the interface and returns when the program should end.
 // Throws std::exception if the window cannot be created.
 void runWindow(const std::string& url, WindowControls controls);

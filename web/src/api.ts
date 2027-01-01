@@ -45,6 +45,7 @@ export interface QueueEntry {
 export interface HostState {
   number: number; // higher is newer
   isHost: boolean;
+  version: string;
   player: {
     available: boolean;
     playing: boolean;

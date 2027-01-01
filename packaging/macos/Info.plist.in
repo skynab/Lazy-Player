@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Lazy Player</string>
+  <key>CFBundleDisplayName</key><string>Lazy Player</string>
+  <key>CFBundleIdentifier</key><string>io.github.skynab.lazyplayer</string>
+  <key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>icon.icns</string>
+  <key>CFBundleVersion</key><string>${PROJECT_VERSION}</string>
+  <key>CFBundleShortVersionString</key><string>${PROJECT_VERSION}</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <!-- The interface comes from the program itself, or from another home computer, over plain HTTP. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+    <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+  </dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Lazy Player shares your music with other devices at home, and finds other computers that share theirs.</string>
+  <key>NSBonjourServices</key><array><string>_lazyplayer._tcp</string></array>
+</dict>
+</plist>

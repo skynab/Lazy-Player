@@ -11,6 +11,7 @@ class Player;
 struct ServerOptions {
     int port = 7780;     // other devices use the next port; 0 picks any free ports
     bool share = false;  // turn sharing on for this run, whatever was saved
+    std::string version;  // shown on the About page
     std::filesystem::path sharingFile;  // remembers paired devices and the sharing switch; "" for nowhere
     std::filesystem::path convertedFolder;  // for copies of tracks that browsers cannot play
     std::string shareAddress = "0.0.0.0";  // where other devices connect; tests stay on this computer

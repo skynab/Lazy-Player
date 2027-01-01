@@ -33,6 +33,9 @@ constexpr const char* kHelp =
     "  --headless   run without a window (Ctrl+C to stop)\n"
     "  --port N     use port N, and the next one for other devices (default 7780)\n"
     "  --data FOLDER  keep the library in FOLDER\n"
+#ifdef _WIN32
+    "  --quit       close the copy that is already running\n"
+#endif
     "  --version    show the version\n"
     "  --help       show this help\n";
 
@@ -86,7 +89,7 @@ int run(const std::vector<std::filesystem::path>& args) {
 
     lazy::ServerOptions options;
     std::filesystem::path track, data;
-    bool headless = false;
+    bool headless = false, quitOther = false;
 
     for (std::size_t i = 0; i < args.size(); ++i) {
         const auto& arg = args[i];
@@ -98,6 +101,8 @@ int run(const std::vector<std::filesystem::path>& args) {
             return 0;
         } else if (arg == "--share") {
             options.share = true;
+        } else if (arg == "--quit") {
+            quitOther = true;
         } else if (arg == "--headless") {
             headless = true;
         } else if (arg == "--data" && i + 1 < args.size()) {
@@ -118,6 +123,8 @@ int run(const std::vector<std::filesystem::path>& args) {
             return 2;
         }
     }
+
+    if (quitOther) return lazy::quitRunningWindow(options.port) ? 0 : 1;
 
     const auto complain = [&](const std::string& message) {
         if (headless) std::cerr << message << "\n";
@@ -141,6 +148,7 @@ int run(const std::vector<std::filesystem::path>& args) {
             return complain("The file could not be opened. It may be damaged, copy-protected or not music.");
     }
 
+    options.version = LAZY_VERSION;
     options.sharingFile = data / "sharing.json";
     options.convertedFolder = data / "converted";
     lazy::Server server(player, catalog, options);

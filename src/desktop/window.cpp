@@ -5,6 +5,7 @@
 #include <iostream>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 
 #ifdef _WIN32
 #include <objbase.h>
@@ -24,6 +25,20 @@ std::wstring wide(const std::string& text) {
     std::wstring out(static_cast<std::size_t>(size), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size);
     return out;
+}
+
+// Part of Windows 11, and of most but not all copies of Windows 10.
+bool hasWebView2() {
+    if (GetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", nullptr, 0)) return true;  // a private copy
+    constexpr const wchar_t* key = L"Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    for (const HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
+        wchar_t version[64] = {};
+        DWORD size = sizeof(version);
+        if (RegGetValueW(root, key, L"pv", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY, nullptr, version, &size) == ERROR_SUCCESS &&
+            version[0] && std::wstring_view(version) != L"0.0.0.0")
+            return true;
+    }
+    return false;
 }
 
 // Asks for a folder. Returns "" if cancelled.
@@ -73,9 +88,15 @@ void prepareWindowThread() {
 
 #ifndef _WIN32
 bool showRunningWindow(int) { return false; }
+bool quitRunningWindow(int) { return true; }
 #endif
 
 void runWindow(const std::string& url, [[maybe_unused]] WindowControls controls) {
+#ifdef _WIN32
+    if (!hasWebView2())
+        throw std::runtime_error("Microsoft's WebView2 Runtime is missing. Get the \"Evergreen Bootstrapper\" from "
+                                 "https://developer.microsoft.com/microsoft-edge/webview2/ and then start Lazy Player again.");
+#endif
     webview::webview window(false, nullptr);
     window.set_title("Lazy Player");
     window.set_size(1180, 780, WEBVIEW_HINT_NONE);

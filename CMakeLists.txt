@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LazyPlayer VERSION 0.1.0 LANGUAGES C CXX)
+project(LazyPlayer VERSION 0.9.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC)
 endif()
@@ -50,7 +50,7 @@ find_program(NPM_EXECUTABLE NAMES npm.cmd npm REQUIRED)
 set(WEB_DIR "${CMAKE_SOURCE_DIR}/web")
 set(WEB_OUT "${CMAKE_BINARY_DIR}/web-dist")
 set(WEB_CPP "${CMAKE_BINARY_DIR}/web_assets.cpp")
-file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS "${WEB_DIR}/src/*")
+file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS "${WEB_DIR}/src/*" "${CMAKE_SOURCE_DIR}/third_party/licenses/*")
 
 add_custom_command(
   OUTPUT "${CMAKE_BINARY_DIR}/npm.stamp"
@@ -66,6 +66,7 @@ add_custom_command(
   DEPENDS "${CMAKE_BINARY_DIR}/npm.stamp" ${WEB_SOURCES}
           "${WEB_DIR}/index.html" "${WEB_DIR}/vite.config.ts" "${WEB_DIR}/tsconfig.json"
           "${CMAKE_SOURCE_DIR}/third_party/dependencies.json"
+          "${CMAKE_SOURCE_DIR}/docs/GUIDE.md" "${CMAKE_SOURCE_DIR}/LICENSE"
           "${CMAKE_SOURCE_DIR}/cmake/EmbedAssets.cmake"
   WORKING_DIRECTORY "${WEB_DIR}" COMMENT "Building web interface" VERBATIM)
 
@@ -105,16 +106,32 @@ if(WIN32)
   target_link_libraries(lazy_server PRIVATE ws2_32 iphlpapi)
 endif()
 
-add_executable(lazyplayer src/app/main.cpp src/app/awake.cpp src/app/scan_command.cpp src/app/session.cpp src/desktop/window.cpp)
-target_compile_definitions(lazyplayer PRIVATE LAZY_VERSION="${PROJECT_VERSION}")
-target_link_libraries(lazyplayer PRIVATE lazy_core lazy_server webview::core
-  nlohmann_json::nlohmann_json)
-
+set(APP_SOURCES src/app/main.cpp src/app/awake.cpp src/app/scan_command.cpp src/app/session.cpp
+  src/desktop/window.cpp)
 if(WIN32)
-  target_sources(lazyplayer PRIVATE src/desktop/system_windows.cpp src/desktop/resources/app.rc)
-  target_link_libraries(lazyplayer PRIVATE comctl32 shell32 runtimeobject)
+  list(APPEND APP_SOURCES src/desktop/system_windows.cpp)
+endif()
+add_library(lazy_app OBJECT ${APP_SOURCES})
+target_compile_definitions(lazy_app PRIVATE LAZY_VERSION="${PROJECT_VERSION}")
+target_link_libraries(lazy_app PUBLIC lazy_core lazy_server webview::core nlohmann_json::nlohmann_json)
+
+add_executable(lazyplayer)
+target_link_libraries(lazyplayer PRIVATE lazy_app)
+if(WIN32)
+  # "Lazy Player.exe" is for the Start menu. It is the same program as lazyplayer.exe, but
+  # Windows does not open a console window for it.
+  add_executable(lazyplayer_window WIN32)
+  set_target_properties(lazyplayer_window PROPERTIES OUTPUT_NAME "Lazy Player")
+  target_link_options(lazyplayer_window PRIVATE /ENTRY:wmainCRTStartup)
+  target_link_libraries(lazyplayer_window PRIVATE lazy_app)
+  target_link_libraries(lazy_app PUBLIC advapi32 comctl32 shell32 runtimeobject)
+  foreach(app lazyplayer lazyplayer_window)
+    target_sources(${app} PRIVATE src/desktop/resources/app.rc)
+    target_compile_definitions(${app} PRIVATE LAZY_VERSION="${PROJECT_VERSION}"
+      LAZY_VERSION_NUMBERS=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0)
+  endforeach()
 elseif(APPLE)
-  target_link_libraries(lazyplayer PRIVATE "-framework IOKit" "-framework CoreFoundation")
+  target_link_libraries(lazy_app PUBLIC "-framework IOKit" "-framework CoreFoundation")
 endif()
 
 # --- Tests ----------------------------------------------------------------------
@@ -134,3 +151,5 @@ set(NETWORK_TESTS "*shar*,*device*,*hear*,*copies*,*copy*")
 add_test(NAME server COMMAND lazy_tests --source-file=*server_test.cpp "--test-case-exclude=${NETWORK_TESTS},*noticed*")
 add_test(NAME watching COMMAND lazy_tests --source-file=*server_test.cpp "--test-case=*noticed*")
 add_test(NAME sharing COMMAND lazy_tests --source-file=*server_test.cpp "--test-case=${NETWORK_TESTS}")
+
+include(cmake/Package.cmake)

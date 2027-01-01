@@ -2,7 +2,7 @@
 
 An at-home music player. One computer holds the music; other devices in the house can play it from a browser.
 
-This is an early version; see the [plan](docs/PLAN.md). It can:
+The [guide](docs/GUIDE.md) explains how to install and use it. The [plan](docs/PLAN.md) shows what is done. It can:
 
 - scan music folders and sort them by album, artist and genre, even when tags are messy
 - play MP3, FLAC, WAV, AIFF, M4A (AAC and Apple Lossless), Ogg, Opus and WMA files, with a queue, shuffle and repeat
@@ -28,11 +28,26 @@ cmake --build --preset release
 ctest --preset release -j 4
 ```
 
+## Make the packages
+
+| System | Command | Result, in `build/release/packages` |
+|---|---|---|
+| Windows | `cmake --build --preset release --target installer` | Setup program; needs [NSIS](https://nsis.sourceforge.io/) 3 |
+| Windows | `cmake --build --preset release --target package` | Portable zip |
+| macOS | `cmake --build --preset release --target package` | Disk image |
+| Ubuntu 24.04 | `cmake --build --preset release --target package` | `.deb` package |
+
+GitHub Actions makes all of these for every push to `main` or `dev`, and installs and starts each one.
+
+To release a version, set it in `CMakeLists.txt`, `vcpkg.json` and `web/package.json`, then push a tag such as `v1.0.0`. GitHub Actions prepares a draft release with the packages and FFmpeg's source code. Check it, then publish it on GitHub. The packages are not signed, so Windows and macOS warn about them.
+
 ## Run
 
 ```
 build/release/lazyplayer
 ```
+
+On macOS the program is `build/release/Lazy Player.app/Contents/MacOS/Lazy Player`. On Windows, `Lazy Player.exe` is the same program without a console window.
 
 Choose your music folder when asked. Lazy Player only reads your music files; it never changes them. It notices new and changed files by itself. Network drives do not always report changes; use "Scan again" under "Music folders" for those.
 
