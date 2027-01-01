@@ -84,7 +84,7 @@ Use sharing on your home network only. The connection is not encrypted, so do no
 
 - **An album is split, or under the wrong artist.** The tags inside the files disagree. Songs belong together when they have the same album and the same "album artist". A tag editor can correct them, and Lazy Player notices the change.
 - **Names look wrong or are missing.** See **May need a look** under **Music folders**. It lists files with missing or damaged information, and songs that are there twice.
-- **A song has no cover.** Put a picture named `folder.jpg` in the album's folder.
+- **An album has no cover.** Under **Music folders**, choose **Look for covers online**, or choose a picture of your own. Lazy Player keeps these in its library and does not change your music folder. You can also put a picture named `folder.jpg` in the album's folder yourself; that one is always used first.
 
 ## Your data
 
@@ -96,7 +96,7 @@ The library, playlists and paired devices are kept apart from your music:
 
 To move to another computer, close Lazy Player and copy this folder. Playlists remember where each file is, so your music must be in the same place there. If it is not, export your playlists first and import them on the new computer.
 
-Lazy Player does not use the internet, and it sends nothing to anyone.
+Lazy Player uses the internet only when you choose **Look for covers online**. It then sends the names of the artists and albums that have no cover to MusicBrainz and the Cover Art Archive, two free public collections, and nothing else.
 
 ## Removing Lazy Player
 

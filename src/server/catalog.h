@@ -45,6 +45,15 @@ public:
         return use(library_);
     }
 
+    // Runs "use" to change albums, so that open pages load them again.
+    template <typename Use>
+    auto changeAlbums(const Use& use) {
+        auto result = change(use);
+        std::scoped_lock lock(scanMutex_);
+        ++status_.version;
+        return result;
+    }
+
     // Runs "use" to change playlists, favourites or the history.
     template <typename Use>
     auto changeLists(const Use& use) {

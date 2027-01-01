@@ -396,7 +396,7 @@ TEST_CASE("a library from an earlier version gains playlists and keeps its music
     {
         SQLite::Database db(toUtf8(music.database()), SQLite::OPEN_READWRITE);
         db.exec("DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE favourites; DROP TABLE loudness;"
-                " DROP TABLE plays; DROP TABLE settings; PRAGMA user_version = 1;");
+                " DROP TABLE plays; DROP TABLE settings; DROP TABLE found_covers; PRAGMA user_version = 1;");
     }
     Library library(music.database());
     CHECK(library.counts().tracks == 1);
@@ -529,4 +529,44 @@ TEST_CASE("the history lists the latest and the most played") {
     library.saveSetting("x", "1");
     library.saveSetting("x", "2");
     CHECK(library.setting("x") == "2");
+}
+
+TEST_CASE("a found cover is used until the album has its own") {
+    Music music;
+    const auto song = music.add("X/Y/1.mp3", {{"TITLE", "1"}, {"ARTIST", "X"}, {"ALBUM", "Y"}});
+    Library library(music.database());
+    REQUIRE(library.addFolder(music.root));
+    library.scan();
+    REQUIRE(library.albumsWithoutCover().size() == 1);
+    const auto id = library.albums()[0].id;
+    CHECK_FALSE(library.setFoundCover(id, "not a picture"));
+    CHECK_FALSE(library.setFoundCover(999, picture(50, 10)));
+    REQUIRE(library.setFoundCover(id, picture(50, 10)));
+    const auto found = library.albums()[0].artwork;
+    CHECK_FALSE(library.artwork(found).empty());
+    CHECK(library.albumsWithoutCover().empty());
+    CHECK(library.albumsWithFoundCover().size() == 1);
+    library.scan();
+    CHECK(library.albums()[0].artwork == found);
+    REQUIRE(library.setFoundCover(id, picture(60, 200)));  // a better one
+    const auto better = library.albums()[0].artwork;
+    CHECK(better != found);
+
+    // It comes back with the folder, and when the file changes.
+    library.removeFolder(library.folders()[0]);
+    REQUIRE(library.addFolder(music.root));
+    library.scan();
+    CHECK(library.artwork(library.albums()[0].artwork).size() > 0);
+    Music::tag(song, {{"TITLE", "changed"}, {"ARTIST", "X"}, {"ALBUM", "Y"}});
+    library.scan();
+    CHECK(library.albumsWithFoundCover().size() == 1);
+
+    CHECK(library.removeFoundCover(library.albums()[0].id));
+    CHECK(library.albums()[0].artwork.empty());
+    REQUIRE(library.setFoundCover(library.albums()[0].id, picture(50, 10)));
+    std::ofstream(music.root / "X/Y/folder.png", std::ios::binary) << picture(40, 99);
+    library.scan();
+    CHECK(library.albumsWithFoundCover().empty());
+    CHECK_FALSE(library.albums()[0].artwork.empty());
+    CHECK_FALSE(library.setFoundCover(999, picture(50, 10)));
 }

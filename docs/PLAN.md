@@ -11,7 +11,7 @@ Status: approved, using the web-based interface. See the [README](../README.md) 
 - Milestone 4 is built and works on Windows. Media keys, the tray icon and keeping Linux awake are not done for other systems.
 - Everything in the version 1 list below is now built.
 - Milestone 5: packages for all three systems are built, installed and started by GitHub Actions; the Windows one was also tried by hand. Still to do before version 1.0: try each package on a clean computer, and decide whether to pay for signing.
-- Milestone 6 has begun: even volume, lyrics and listening history are built.
+- Milestone 6 has begun: even volume, lyrics, listening history and looking up missing covers are built.
 
 ## 1. Main design decision
 
@@ -66,7 +66,7 @@ OFPlayer is a useful guide for the interface: sidebar, album grid, queue, playba
 - Choose where sound comes out: this device, or the host's speakers
 - "About" page listing every third-party library and licence
 
-**Later:** lyrics (LRC), volume levelling and listening history (all three built); tag editing, online tag and cover lookup, native mobile apps, synchronised multi-room playback.
+**Later:** lyrics (LRC), volume levelling and listening history (all three built); online cover lookup (built, only when asked); tag editing, online tag lookup, native mobile apps, synchronised multi-room playback.
 
 **Not planned:** video, cloud storage, accounts, access from outside the home.
 
@@ -175,6 +175,7 @@ DRM-protected WMA and M4P files cannot be played. The scanner will list them as 
 - Other devices need a paired token, which can be revoked. Revoking also changes the pairing code.
 - Requests use track IDs, never file paths, so clients cannot ask for arbitrary files.
 - The server checks the `Host` and `Origin` headers, so other websites cannot control the player.
+- The program itself never contacts the internet. The host's own page may ask MusicBrainz and the Cover Art Archive for covers, after a button is pressed; its content security policy allows no other site. MusicBrainz allows one question each second.
 - Traffic is plain HTTP on the home network. The router must not forward the port to the internet.
 
 **Known limits**

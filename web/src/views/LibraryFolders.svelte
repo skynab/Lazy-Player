@@ -1,6 +1,7 @@
 <script lang="ts">
   import { get, post, type LibraryInfo } from '../api';
   import { count } from '../format';
+  import AlbumCovers from '../parts/AlbumCovers.svelte';
   import { session } from '../session.svelte';
 
   // Provided by the desktop window on Windows.
@@ -89,6 +90,8 @@
     {/if}
     {#if library?.problem}<p class="problem">{library.problem}</p>{/if}
   </section>
+
+  <AlbumCovers />
 
   {#if Object.keys(info.attention).length}
     <h2>May need a look</h2>

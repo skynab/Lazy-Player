@@ -9,6 +9,7 @@ The [guide](docs/GUIDE.md) explains how to install and use it. The [plan](docs/P
 - play tracks with no gap between them
 - keep playlists and favourites, and read and write M3U playlist files
 - play quiet and loud albums at a similar volume
+- look for missing album covers online, only when asked
 - show lyrics from tags or `.lrc` files, and what was played recently and most
 - notice new music by itself
 - browse by album, artist, genre, year or folder, search everything, and remember the queue for next time

@@ -20,7 +20,7 @@ namespace lazy {
 namespace {
 
 namespace fs = std::filesystem;
-constexpr int kSchemaVersion = 3;
+constexpr int kSchemaVersion = 4;
 
 // Takes the right to write from the start. Otherwise a change that begins by reading would
 // fail if the other connection (the scan, or the interface) wrote in between.
@@ -81,6 +81,9 @@ CREATE TABLE plays (id INTEGER PRIMARY KEY, path TEXT NOT NULL, time INTEGER NOT
 CREATE INDEX plays_path ON plays(path, time);
 CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 )";
+
+// Added in version 4. Uses the album's key, because its id can change.
+constexpr const char* kCoverSchema = "CREATE TABLE found_covers (key TEXT PRIMARY KEY, jpeg BLOB NOT NULL);";
 
 // A cover's name contains its size, so a browser never shows an old cover that had the same id.
 #define ARTWORK_NAME "ifnull((SELECT w.id || '-' || length(w.jpeg) FROM artwork w WHERE w.id = a.artwork_id), '')"
@@ -186,6 +189,7 @@ struct Library::Impl {
             if (version < 1) db.exec(kSchema);
             if (version < 2) db.exec(kPlaylistSchema);
             if (version < 3) db.exec(kListeningSchema);
+            if (version < 4) db.exec(kCoverSchema);
             db.exec("PRAGMA user_version = " + std::to_string(kSchemaVersion));
             change.commit();
         }
@@ -376,7 +380,8 @@ struct Library::Impl {
         std::vector<Job> jobs;
         auto& rows = query(
             "SELECT a.id, a.artwork_checked, t.path FROM albums a JOIN tracks t ON t.album_id = a.id"
-            " WHERE t.available = 1 AND (a.artwork_checked = 0 OR a.artwork_id IS NULL)"
+            " WHERE t.available = 1 AND (a.artwork_checked = 0 OR a.artwork_id IS NULL"
+            " OR a.key IN (SELECT key FROM found_covers))"
             " ORDER BY a.id, t.disc, t.track, t.id");
         while (rows.executeStep()) {
             const auto album = rows.getColumn(0).getInt64();
@@ -411,6 +416,7 @@ struct Library::Impl {
                 } else if (job.lookInside) {
                     run("UPDATE albums SET artwork_id = NULL WHERE id = ?", job.album);
                 }
+                useFoundCover(job.album);
                 run("UPDATE albums SET artwork_checked = 1 WHERE id = ?", job.album);
             }
             change.commit();
@@ -434,6 +440,14 @@ struct Library::Impl {
                            rows.getColumn(10).getInt() != 0});
         rows.reset();
         return out;
+    }
+
+    // Gives an album without a cover the one that was found for it, if there is one.
+    void useFoundCover(std::int64_t album) {
+        run("INSERT INTO artwork(jpeg) SELECT f.jpeg FROM found_covers f JOIN albums a ON a.key = f.key"
+            " WHERE a.id = ? AND a.artwork_id IS NULL ON CONFLICT(jpeg) DO NOTHING", album);
+        run("UPDATE albums SET artwork_id = (SELECT w.id FROM artwork w JOIN found_covers f ON f.jpeg = w.jpeg"
+            " WHERE f.key = albums.key) WHERE id = ? AND artwork_id IS NULL", album);
     }
 
     static std::vector<PlayedTrack> readPlayed(const Library& library, SQLite::Statement& rows) {
@@ -635,6 +649,42 @@ std::string Library::artwork(const std::string& name) const {
     std::string out = rows.executeStep() ? rows.getColumn(0).getString() : std::string();
     rows.reset();
     return out;
+}
+
+std::vector<AlbumSummary> Library::albumsWithoutCover() const {
+    return Impl::readAlbums(impl_->query(albumQuery("WHERE a.artwork_id IS NULL")));
+}
+
+std::vector<AlbumSummary> Library::albumsWithFoundCover() const {
+    return Impl::readAlbums(impl_->query(albumQuery(
+        "WHERE EXISTS (SELECT 1 FROM found_covers f JOIN artwork w ON w.jpeg = f.jpeg"
+        " WHERE f.key = a.key AND w.id = a.artwork_id)")));
+}
+
+bool Library::setFoundCover(std::int64_t album, const std::string& image) {
+    const auto cover = makeThumbnail(image);
+    if (!cover) return false;
+    Change change(impl_->db);
+    if (!impl_->number("SELECT id FROM albums WHERE id = ? AND (artwork_id IS NULL OR key IN (SELECT key FROM found_covers))", album))
+        return false;
+    auto& insert = impl_->query("INSERT OR REPLACE INTO found_covers(key, jpeg) SELECT key, ? FROM albums WHERE id = ?");
+    insert.bind(1, cover->data(), static_cast<int>(cover->size()));
+    insert.bind(2, album);
+    insert.executeStep();
+    insert.reset();
+    impl_->run("UPDATE albums SET artwork_id = NULL WHERE id = ?", album);
+    impl_->useFoundCover(album);
+    change.commit();
+    return true;
+}
+
+bool Library::removeFoundCover(std::int64_t album) {
+    Change change(impl_->db);
+    impl_->run("UPDATE albums SET artwork_id = NULL WHERE id = ? AND artwork_id IN"
+               " (SELECT w.id FROM artwork w JOIN found_covers f ON f.jpeg = w.jpeg WHERE f.key = albums.key)", album);
+    const bool removed = impl_->changes("DELETE FROM found_covers WHERE key = (SELECT key FROM albums WHERE id = ?)", album);
+    change.commit();
+    return removed;
 }
 
 std::vector<FolderSummary> Library::musicFolders() const {

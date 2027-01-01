@@ -757,6 +757,22 @@ struct Server::Impl {
         http.Get("/api/library", [this](const auto&, auto& res) { sendFolders(res); });
         http.Post("/api/library/(add|remove|scan)",
                   [this](const auto& req, auto& res) { changeFolders(req, res); });
+        http.Get("/api/covers", [this](const auto&, auto& res) {
+            send(res, catalog.read([](const Library& l) {
+                return json{{"missing", toJson(l.albumsWithoutCover())}, {"found", toJson(l.albumsWithFoundCover())}};
+            }));
+        });
+        http.Post(R"(/api/covers/(\d+))", [this](const auto& req, auto& res) {
+            const auto id = number(req.matches[1]);
+            if (!catalog.changeAlbums([&](Library& l) { return l.setFoundCover(id, req.body); }))
+                return fail(res, 400, "That picture could not be used. JPEG, PNG, GIF and BMP files work.");
+            send(res, json::object());
+        });
+        http.Post(R"(/api/covers/(\d+)/remove)", [this](const auto& req, auto& res) {
+            const auto id = number(req.matches[1]);
+            catalog.changeAlbums([&](Library& l) { return l.removeFoundCover(id); });
+            send(res, json::object());
+        });
         http.Post("/api/playlist-file", [this](const auto& req, auto& res) { importPlaylist(req, res); });
         http.Get(R"(/api/playlist-file/(\d+))", [this](const auto& req, auto& res) { exportPlaylist(req, res); });
         http.Post("/api/sharing/(on|off)", [this](const auto& req, auto& res) {
@@ -784,12 +800,16 @@ struct Server::Impl {
     void routes(Listener& listener) {
         auto& http = listener.http;
         const bool isHost = !listener.shared;
-        http.set_payload_max_length(2 * 1024 * 1024);
+        http.set_payload_max_length((isHost ? 30 : 2) * 1024 * 1024);  // the host can send pictures
         http.set_default_headers({
             {"X-Content-Type-Options", "nosniff"},
             {"Referrer-Policy", "no-referrer"},
+            // The host's page may ask these sites for missing covers, when a person says so.
             {"Content-Security-Policy",
-             "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"},
+             std::string("default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'") +
+                 (isHost ? "; connect-src 'self' https://musicbrainz.org https://coverartarchive.org"
+                           " https://archive.org https://*.archive.org"
+                         : "")},
         });
 
         http.set_exception_handler([](const auto&, auto& res, std::exception_ptr) {

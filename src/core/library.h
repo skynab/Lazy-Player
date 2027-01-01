@@ -141,6 +141,13 @@ public:
     std::vector<TrackSummary> tracksById(const std::vector<std::int64_t>& ids) const;
     std::vector<TrackSummary> search(const std::string& text, int limit = 50) const;
     std::string artwork(const std::string& name) const;  // JPEG data, or ""
+    std::vector<AlbumSummary> albumsWithoutCover() const;
+    std::vector<AlbumSummary> albumsWithFoundCover() const;
+    // A cover that came from a person or from the internet. It is kept here, never in the
+    // music folder, and is used only while the album has no cover of its own.
+    // Returns false if the album is gone or the image cannot be read.
+    bool setFoundCover(std::int64_t album, const std::string& image);
+    bool removeFoundCover(std::int64_t album);
     std::vector<FolderSummary> musicFolders() const;
     // Looks only in the library, never at the disk. With "inside", lists every track in the
     // folders inside it as well, and no folders.
