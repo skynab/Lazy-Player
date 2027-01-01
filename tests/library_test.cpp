@@ -396,7 +396,7 @@ TEST_CASE("a library from an earlier version gains playlists and keeps its music
     {
         SQLite::Database db(toUtf8(music.database()), SQLite::OPEN_READWRITE);
         db.exec("DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE favourites; DROP TABLE loudness;"
-                " DROP TABLE plays; DROP TABLE settings; DROP TABLE found_covers; PRAGMA user_version = 1;");
+                " DROP TABLE plays; DROP TABLE settings; DROP TABLE found_covers; DROP TABLE file_changes; PRAGMA user_version = 1;");
     }
     Library library(music.database());
     CHECK(library.counts().tracks == 1);

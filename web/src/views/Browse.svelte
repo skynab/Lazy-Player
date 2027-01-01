@@ -109,7 +109,7 @@
   {:else if empty && session.host?.isHost}
     <div class="start">
       <h2>{t('Add your music')}</h2>
-      <p>{t('Choose the folder that holds your music files. Lazy Player only reads them; it never changes them.')}</p>
+      <p>{t('Choose the folder that holds your music files. Lazy Player only reads them, unless you ask it to tidy them.')}</p>
       <a class="button primary" href="#/library">{t('Choose a folder')}</a>
     </div>
   {:else if empty}

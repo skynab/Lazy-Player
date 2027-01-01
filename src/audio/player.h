@@ -51,7 +51,13 @@ public:
     bool move(std::uint64_t key, std::size_t to);
     bool jump(std::uint64_t key);  // and play
     void clear();
+    // For a file that was moved, or replaced by another copy. What plays now is not disturbed.
+    void relocate(std::int64_t track, std::int64_t now, const std::filesystem::path& path);
     std::vector<QueueItem> queue() const;
+
+    // While on, and while nothing plays, no file is kept open, so that files can be moved or
+    // changed. Returns once they are closed. The place in the song is kept.
+    void releaseFiles(bool on);
 
     bool play();
     void pause();

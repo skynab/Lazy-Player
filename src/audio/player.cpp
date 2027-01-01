@@ -76,6 +76,7 @@ struct Player::Impl {
     bool available = false;
     bool playing = false;
     bool quitting = false;
+    bool releasing = false, released = false;  // see releaseFiles()
     float volume = 1;
     float gain = 0;  // moves towards the volume, so starting and stopping do not click
     std::uint32_t rate = 48000;
@@ -247,6 +248,18 @@ struct Player::Impl {
                 continue;
             }
 
+            if (releasing && !playing) {
+                if (decoder || !parts.empty()) {
+                    restart(position());  // what was decoded ahead is decoded again later
+                    decoder.reset();
+                }
+                released = true;
+                ready.notify_all();
+                if (deviceRunning) wake.wait_for(lock, std::chrono::milliseconds(50));
+                else wake.wait(lock);
+                continue;
+            }
+
             const std::size_t capacity = ring.size() / kChannels;
             if (finished || ringCount + capacity / 4 > capacity) {
                 if (deviceRunning) wake.wait_for(lock, std::chrono::milliseconds(50));
@@ -373,6 +386,20 @@ void Player::append(std::vector<QueueItem> items) {
     impl_->queue.append(std::move(items));
     impl_->orderChanged();
     if (wasEmpty) impl_->restart(0);
+}
+
+void Player::relocate(std::int64_t track, std::int64_t now, const std::filesystem::path& path) {
+    std::scoped_lock lock(impl_->mutex);
+    if (impl_->queue.relocate(track, now, path)) ++impl_->queueVersion;
+}
+
+void Player::releaseFiles(bool on) {
+    std::unique_lock lock(impl_->mutex);
+    impl_->releasing = on;
+    impl_->released = false;
+    impl_->wake.notify_all();
+    if (on && impl_->available)
+        impl_->ready.wait_for(lock, std::chrono::seconds(3), [&] { return impl_->released || impl_->playing; });
 }
 
 void Player::insertNext(std::vector<QueueItem> items) {

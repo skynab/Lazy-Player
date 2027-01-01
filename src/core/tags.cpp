@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdlib>
+#include <functional>
 
 #include "core/text.h"
 
@@ -88,6 +90,86 @@ std::optional<std::string> readPicture(const std::filesystem::path& path) {
         if (front) break;
     }
     return found;
+}
+
+namespace {
+
+std::vector<std::string> exactValues(const TagLib::FileRef& file, const std::string& field) {
+    std::vector<std::string> out;
+    if (!file.isNull())
+        for (const auto& value : file.properties().value(field)) out.push_back(value.to8Bit(true));
+    return out;
+}
+
+// "edit" changes the copy, and "check" looks at the result.
+bool rewrite(const std::filesystem::path& path, const std::function<bool(TagLib::FileRef&)>& edit,
+             const std::function<bool(const std::filesystem::path&)>& check) {
+    namespace fs = std::filesystem;
+    const auto before = readTags(path);
+    if (before.status != FileStatus::Ok) return false;
+    // A name that scans pass by. The ending stays, because TagLib goes by it.
+    auto copy = path.parent_path() / "._lazyplayer";
+    copy += path.extension();
+    std::error_code error, ignored;
+    bool ok = fs::copy_file(path, copy, fs::copy_options::overwrite_existing, error);
+    if (ok) {
+        TagLib::FileRef file(copy.c_str());
+        ok = !file.isNull() && edit(file) && file.save();
+    }
+    if (ok) {
+        const auto after = readTags(copy);
+        ok = after.status == FileStatus::Ok && std::abs(after.durationMs - before.durationMs) < 100 && check(copy);
+    }
+    if (ok) {
+        fs::rename(copy, path, error);
+        ok = !error;
+    }
+    if (!ok) fs::remove(copy, ignored);
+    return ok;
+}
+
+}  // namespace
+
+std::vector<std::string> readTagValues(const std::filesystem::path& path, const std::string& field) {
+    return exactValues(TagLib::FileRef(path.c_str(), false), field);
+}
+
+bool writeTags(const std::filesystem::path& path, const std::vector<TagChange>& changes) {
+    return rewrite(
+        path,
+        [&](TagLib::FileRef& file) {
+            auto properties = file.properties();
+            for (const auto& change : changes) {
+                if (exactValues(file, change.field) != change.before) return false;
+                TagLib::StringList values;
+                for (const auto& value : change.after) values.append(TagLib::String(value, TagLib::String::UTF8));
+                if (values.isEmpty()) properties.erase(change.field);
+                else properties.replace(change.field, values);
+            }
+            file.setProperties(properties);
+            return true;
+        },
+        [&](const std::filesystem::path& copy) {
+            return std::ranges::all_of(
+                changes, [&](const TagChange& change) { return readTagValues(copy, change.field) == change.after; });
+        });
+}
+
+bool writePicture(const std::filesystem::path& path, const std::string& jpeg) {
+    return rewrite(
+        path,
+        [&](TagLib::FileRef& file) {
+            TagLib::List<TagLib::VariantMap> pictures;
+            if (!jpeg.empty()) {
+                TagLib::VariantMap picture;
+                picture["data"] = TagLib::ByteVector(jpeg.data(), static_cast<unsigned int>(jpeg.size()));
+                picture["pictureType"] = TagLib::String("Front Cover");
+                picture["mimeType"] = TagLib::String("image/jpeg");
+                pictures.append(picture);
+            }
+            return file.setComplexProperties("PICTURE", pictures);
+        },
+        [&](const std::filesystem::path& copy) { return readPicture(copy).value_or("") == jpeg; });
 }
 
 std::string readLyricsTag(const std::filesystem::path& path) {

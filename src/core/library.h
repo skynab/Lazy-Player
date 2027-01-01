@@ -106,7 +106,35 @@ struct AttentionItem {
     std::string path;
 };
 
-// The library database. It holds facts about music files and never changes the files.
+// Everything that tidying the files needs to know about one of them.
+struct FileFacts {
+    std::int64_t id = 0;
+    std::string root, path;  // its music folder, and the whole path
+    std::int64_t size = 0, durationMs = 0;
+    bool available = false, readable = false;  // "readable": not damaged or protected
+    bool guessed = false, garbled = false, compilation = false;
+    std::string title, artist, mainArtist, album, albumArtist;  // as tagged or guessed
+    int year = 0, disc = 0, track = 0;
+    std::int64_t albumId = 0;  // 0 if it is not on an album
+    std::string albumTitle, albumBy, artwork;  // of the whole album
+    std::string genre;
+};
+
+// One change to the files, kept so that it can be undone. A batch is what one press of a
+// button did.
+struct FileChange {
+    std::int64_t id = 0, batch = 0, time = 0;
+    std::string tool;    // what the person chose, such as "organise"
+    std::string kind;    // "move", "remove", "cover", "embed" or "tags"
+    std::string source, target, data;
+};
+
+// Duplicates that were taken away are kept in a folder with this name, inside the music
+// folder they came from, until a person deletes them for good. Scans pass it by.
+inline constexpr const char* kRemovedFolder = "Lazy Player removed files";
+
+// The library database. It holds facts about music files and never changes the files;
+// only "core/health.h" does that.
 // Use one object from one thread at a time.
 class Library {
 public:
@@ -170,6 +198,21 @@ public:
 
     std::string setting(const std::string& name) const;  // "" if it was never set
     void saveSetting(const std::string& name, const std::string& value);
+    // For core/health.h, which changes files and then tells the library.
+    std::vector<FileFacts> files() const;  // by path
+    // Playlists, favourites, the history and the track's id follow the file.
+    void fileMoved(const std::string& from, const std::string& to);
+    // Forgets the file. Playlists and so on use "instead" from now on.
+    void fileReplaced(const std::string& path, const std::string& instead);
+    void fileRewritten(const std::string& path, std::int64_t size, std::int64_t modified);  // with the same sound
+    void forgetTrack(std::int64_t track);
+
+    std::int64_t addChange(const FileChange& change);  // returns its id
+    void dropChange(std::int64_t id);
+    std::int64_t nextBatch() const;
+    std::vector<FileChange> lastBatch() const;      // newest first
+    std::vector<FileChange> removedFiles() const;
+
     std::vector<std::string> trackPaths() const;  // by id
     std::vector<std::int64_t> trackIds(const std::vector<std::string>& paths) const;  // unknown ones are left out
 

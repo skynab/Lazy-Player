@@ -13,13 +13,17 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 
 #include "audio/media.h"
 #include "audio/player.h"
 #include "core/files.h"
+#include "core/health.h"
 #include "core/lyrics.h"
 #include "core/playlist_file.h"
 #include "core/text.h"
@@ -223,6 +227,12 @@ struct Server::Impl {
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
             .count();
 
+    mutable std::mutex healthMutex;  // guards the members below
+    std::optional<FilePlan> plan;    // what the page showed last
+    std::string planId;
+    std::optional<WorkResult> lastWork;
+    std::atomic<bool> planCancelled = false;
+
     std::mutex eventMutex;
     std::condition_variable eventWake;
     bool stopping = false;
@@ -375,6 +385,7 @@ struct Server::Impl {
               {"total", scan.total}}},
         };
         if (isHost) {
+            body["library"]["changing"] = scan.changing;
             body["library"]["problem"] = scan.problem;  // may name folders, so only for the host
             body["sharing"] = sharingState();  // has the pairing code
         }
@@ -757,12 +768,141 @@ struct Server::Impl {
         });
     }
 
+    // --- File health: the only requests that change music files ---
+
+    static std::optional<FilePlan> makePlan(const Library& l, const std::string& tool, const std::string& option,
+                                            bool rename, const Cancel& cancel) {
+        static const std::map<std::string, Layout> layouts = {
+            {"artist-album", Layout::ArtistAlbum}, {"album", Layout::Album}, {"genre", Layout::Genre},
+            {"artist", Layout::Artist}, {"songs", Layout::Songs}};
+        if (tool == "duplicates") return planDuplicates(l, cancel);
+        if (tool == "rename") return planLayout(l, Layout::Keep, true, cancel);
+        if (tool == "names") return planNames(l, cancel);
+        if (tool == "tags") return planMissingTags(l, cancel);
+        if (tool == "covers") return planCovers(l, false, cancel);
+        if (tool == "embed") return planCovers(l, true, cancel);
+        if (tool == "forget") return planForget(l);
+        if (const auto it = layouts.find(option); tool == "organise" && it != layouts.end())
+            return planLayout(l, it->second, rename, cancel);
+        return std::nullopt;
+    }
+
+    void sendHealth(httplib::Response& res) const {
+        const auto body = catalog.read([](const Library& l) {
+            const auto last = l.lastBatch();
+            const auto removed = l.removedFiles();
+            std::uintmax_t bytes = 0;
+            for (const auto& file : removed) {
+                std::error_code error;
+                const auto size = std::filesystem::file_size(fromUtf8(file.target), error);
+                if (!error) bytes += size;
+            }
+            json out{{"undo", nullptr}, {"removed", {{"files", removed.size()}, {"bytes", bytes}, {"folder", kRemovedFolder}}}};
+            if (!last.empty()) out["undo"] = {{"tool", last[0].tool}, {"time", last[0].time}, {"changes", last.size()}};
+            return out;
+        });
+        json out = body;
+        std::scoped_lock lock(healthMutex);
+        out["result"] = nullptr;
+        if (lastWork) {
+            json failed = json::array();
+            for (const auto& f : lastWork->failed) failed.push_back({{"path", f.path}, {"reason", f.reason}});
+            out["result"] = {{"tool", lastWork->tool}, {"undone", lastWork->undone}, {"done", lastWork->done},
+                             {"stopped", lastWork->stopped}, {"failed", failed}};
+        }
+        send(res, out);
+    }
+
+    void sendPlan(const httplib::Request& req, httplib::Response& res) {
+        const auto body = json::parse(req.body, nullptr, false);
+        if (catalog.status().running) return fail(res, 409, "Lazy Player is still going through your files. Try again in a moment.");
+        auto made = catalog.aside([&](const Library& l) {
+            return makePlan(l, field<std::string>(body, "tool").value_or(""), field<std::string>(body, "option").value_or(""),
+                            field<bool>(body, "rename").value_or(false), planCancelled);
+        });
+        if (!made || planCancelled) return fail(res, 400, "This cannot be changed here");
+        json items = json::array();
+        for (const auto& item : made->items)
+            items.push_back({{"from", item.from}, {"to", item.to}, {"sure", item.sure}, {"files", item.files}});
+        std::scoped_lock lock(healthMutex);
+        plan = std::move(made);
+        planId = randomId();
+        send(res, {{"id", planId}, {"items", std::move(items)}, {"leftOut", plan->leftOut}});
+    }
+
+    bool startWork(std::function<WorkResult(Library&, const Library::Progress&, const Relocated&)> work) {
+        return catalog.startWork([this, work = std::move(work)](Library& l, const Library::Progress& progress) {
+            {
+                std::scoped_lock lock(healthMutex);
+                lastWork.reset();
+            }
+            WorkResult result;
+            result.stopped = true;  // in case the library fails halfway
+            player.releaseFiles(true);
+            try {
+                result = work(l, progress, [this](std::int64_t track, std::int64_t now, const std::string& path) {
+                    player.relocate(track, now, fromUtf8(path));
+                });
+            } catch (const std::exception&) {
+            }
+            player.releaseFiles(false);
+            std::scoped_lock lock(healthMutex);
+            lastWork = std::move(result);
+        });
+    }
+
+    // Does the part of the last plan that a person has agreed to, and nothing else.
+    void applyItems(const httplib::Request& req, httplib::Response& res) {
+        const auto body = json::parse(req.body, nullptr, false);
+        FilePlan chosen;
+        {
+            std::scoped_lock lock(healthMutex);
+            if (!plan || field<std::string>(body, "id") != planId)
+                return fail(res, 409, "This list is out of date. Look again.");
+            chosen.tool = plan->tool;
+            std::set<std::int64_t> wanted;
+            for (const auto i : idList(body, "items")) wanted.insert(i);
+            for (const auto i : wanted)
+                if (i >= 0 && static_cast<std::size_t>(i) < plan->items.size())
+                    chosen.items.push_back(plan->items[static_cast<std::size_t>(i)]);
+        }
+        if (chosen.items.empty()) return fail(res, 400, "Nothing was chosen");
+        const bool started = startWork([chosen = std::move(chosen)](Library& l, const auto& progress, const auto& relocated) {
+            return applyPlan(l, chosen, progress, relocated);
+        });
+        if (!started) return fail(res, 409, "Lazy Player is still going through your files. Try again in a moment.");
+        {
+            std::scoped_lock lock(healthMutex);
+            plan.reset();
+        }
+        sendState(true, res);
+    }
+
+    void healthRoutes(httplib::Server& http) {
+        http.Get("/api/health", [this](const auto&, auto& res) { sendHealth(res); });
+        http.Post("/api/health/plan", [this](const auto& req, auto& res) { sendPlan(req, res); });
+        http.Post("/api/health/apply", [this](const auto& req, auto& res) { applyItems(req, res); });
+        http.Post("/api/health/(undo|delete)", [this](const auto& req, auto& res) {
+            const bool undo = req.matches[1] == "undo";
+            const bool started = startWork([undo](Library& l, const auto& progress, const auto& relocated) {
+                return undo ? undoLast(l, progress, relocated) : deleteRemoved(l, progress);
+            });
+            if (!started) return fail(res, 409, "Lazy Player is still going through your files. Try again in a moment.");
+            sendState(true, res);
+        });
+        http.Post("/api/health/stop", [this](const auto&, auto& res) {
+            catalog.stopWork();
+            sendState(true, res);
+        });
+    }
+
     // Music folders and sharing are the host's business alone, so these exist only on
     // the port that other devices cannot reach.
     void hostRoutes(httplib::Server& http) {
         http.Get("/api/library", [this](const auto&, auto& res) { sendFolders(res); });
         http.Post("/api/library/(add|remove|scan)",
                   [this](const auto& req, auto& res) { changeFolders(req, res); });
+        healthRoutes(http);
         http.Get("/api/startup", [this](const auto&, auto& res) { sendStartup(res); });
         http.Post("/api/startup", [this](const auto& req, auto& res) {
             const auto on = field<bool>(json::parse(req.body, nullptr, false), "on");
@@ -908,10 +1048,12 @@ void Server::stop() {
     }
     impl_->eventWake.notify_all();
     impl_->converted.stop();
+    impl_->planCancelled = true;
     // First the host's own port, so nothing can turn sharing on again.
     impl_->local.http.stop();
     if (impl_->local.thread.joinable()) impl_->local.thread.join();
     impl_->stopSharing();
+    impl_->catalog.finishWork();  // it uses the player and this server
 }
 
 int Server::port() const { return impl_->local.port; }

@@ -455,3 +455,33 @@ TEST_CASE("a track counts as played after half of it") {
     player.render(48000 * 4 / 10);
     CHECK(player.takePlayed().empty());  // both skipped too soon
 }
+
+TEST_CASE("a paused player lets go of its file, and then plays on from the same place") {
+    const auto folder = std::filesystem::temp_directory_path() /
+                        ("lazy-release-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(folder);
+    const auto one = folder / "one.flac", two = folder / "two.flac";
+    std::filesystem::copy_file(std::filesystem::path(TEST_DATA_DIR) / "tone.flac", one);
+    {
+        Player player(Player::NoDevice{});
+        QueueItem item;
+        item.track = 1;
+        item.path = one;
+        item.duration = 10;
+        player.setQueue({item}, 0, true);
+        CHECK(player.render(48000).size() == 96000);
+        player.pause();
+        player.render(4800);  // fade out
+        const double before = player.state().position;
+        player.releaseFiles(true);
+        std::filesystem::rename(one, two);
+        player.relocate(1, 1, two);
+        CHECK(player.state().position == doctest::Approx(before).epsilon(0.01));
+        player.releaseFiles(false);
+        CHECK(player.play());
+        CHECK(player.render(48000).size() == 96000);
+        CHECK(player.state().position == doctest::Approx(before + 1).epsilon(0.05));
+        CHECK(player.state().failures == 0);
+    }
+    std::filesystem::remove_all(folder);
+}

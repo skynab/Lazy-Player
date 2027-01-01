@@ -95,6 +95,41 @@ void Catalog::startScan() {
     scanner_ = std::thread([this] { scanLoop(); });
 }
 
+bool Catalog::startWork(Work work) {
+    std::scoped_lock lock(scanMutex_);
+    if (status_.running) return false;
+    if (scanner_.joinable()) scanner_.join();
+    status_.running = status_.changing = true;
+    status_.done = status_.total = 0;
+    workStopped_ = false;
+    scanner_ = std::thread([this, work = std::move(work)] {
+        try {
+            Library library(database_);
+            work(library, [this](int done, int total) {
+                std::scoped_lock inner(scanMutex_);
+                status_.done = done, status_.total = total;
+                return !stopping_ && !workStopped_;
+            });
+        } catch (const std::exception&) {
+            // What was done is written down, and the scan finds out how things are now.
+        }
+        {
+            std::scoped_lock inner(scanMutex_);
+            status_.changing = false;
+            status_.done = status_.total = 0;
+        }
+        scanLoop();
+    });
+    return true;
+}
+
+void Catalog::stopWork() { workStopped_ = true; }
+
+void Catalog::finishWork() {
+    stopWork();
+    while (status().changing) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+}
+
 void Catalog::scanLoop() {
     while (true) {
         std::string problem;

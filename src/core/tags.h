@@ -30,4 +30,22 @@ std::optional<std::string> readPicture(const std::filesystem::path& path);
 // The words of the song, if the file contains them.
 std::string readLyricsTag(const std::filesystem::path& path);
 
+// The functions below change a file. They work on a copy beside it, read that again to check
+// it, and only then put it in the file's place, so a crash or a full disk cannot damage music.
+
+struct TagChange {
+    std::string field;  // as TagLib names it, such as "ALBUMARTIST"
+    std::vector<std::string> before, after;
+};
+
+// The exact text in the file, without any repair.
+std::vector<std::string> readTagValues(const std::filesystem::path& path, const std::string& field);
+
+// Returns false, with the file as it was, if it no longer has the values "before" or
+// cannot be written.
+bool writeTags(const std::filesystem::path& path, const std::vector<TagChange>& changes);
+
+// Puts a JPEG picture in the file as its front cover. "" takes every picture out.
+bool writePicture(const std::filesystem::path& path, const std::string& jpeg);
+
 }  // namespace lazy

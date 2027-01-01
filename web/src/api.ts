@@ -79,7 +79,7 @@ export interface HostState {
     failedTitle: string;
   };
   levelling: { mode: Levelling; left: number };
-  library: { version: number; lists: number; scanning: boolean; done: number; total: number; problem?: string };
+  library: { version: number; lists: number; scanning: boolean; changing?: boolean; done: number; total: number; problem?: string };
   sharing?: {
     on: boolean;
     urls: string[];

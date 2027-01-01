@@ -13,4 +13,7 @@ std::optional<std::string> makeThumbnail(const std::string& image);
 std::optional<std::string> findCover(const std::vector<std::filesystem::path>& tracks,
                                      bool lookInsideTracks);
 
+// How much a file's name looks like a cover's. Lower is better; -1 means not at all.
+int coverRank(const std::filesystem::path& path);
+
 }  // namespace lazy

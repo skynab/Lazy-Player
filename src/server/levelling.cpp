@@ -81,7 +81,7 @@ float Levelling::level(std::int64_t track) const {
 void Levelling::run() {
     while (!stopping_) {
         std::optional<Unmeasured> next;
-        if (mode_ != Mode::Off) {
+        if (mode_ != Mode::Off && !catalog_.status().changing) {  // a file that is read cannot be moved
             try {
                 const auto first = upcoming(player_);
                 next = catalog_.read([&](const Library& l) {

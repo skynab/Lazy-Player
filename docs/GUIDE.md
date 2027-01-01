@@ -1,6 +1,6 @@
 # Lazy Player guide
 
-Lazy Player plays the music files on your computer, and lets phones and other computers in your home play them too. It only reads your music. It never changes, moves or renames a file.
+Lazy Player plays the music files on your computer, and lets phones and other computers in your home play them too. It only reads your music, and never changes, moves or renames a file unless you ask it to under **File health**.
 
 ## Installing
 
@@ -88,9 +88,25 @@ Use sharing on your home network only. The connection is not encrypted, so do no
 
 ## Fixing a messy library
 
-- **An album is split, or under the wrong artist.** The tags inside the files disagree. Songs belong together when they have the same album and the same "album artist". A tag editor can correct them, and Lazy Player notices the change.
+- **An album is split, or under the wrong artist.** The tags inside the files disagree. Songs belong together when they have the same album and the same "album artist". **Clean up artist and album names** under **File health** can correct different spellings. For anything else, use a tag editor; Lazy Player notices the change.
 - **Names look wrong or are missing.** See **May need a look** under **Music folders**. It lists files with missing or damaged information, and songs that are there twice.
 - **An album has no cover.** Under **Music folders**, choose **Look for covers online**, or choose a picture of your own. Lazy Player keeps these in its library and does not change your music folder. You can also put a picture named `folder.jpg` in the album's folder yourself; that one is always used first.
+
+## File health
+
+**File health**, in the menu of the computer that holds the music, can tidy the files themselves. Phones and other computers do not have it. Every tool first shows a list of what it would do. Nothing is changed until you have looked at the list, unticked what you want to keep as it is, and agreed.
+
+- **Remove duplicates** finds songs that are on the same album more than once and keeps the best copy. Exact copies are ticked; the same song in another quality is not, so that you can check. The others go to a folder named `Lazy Player removed files` inside your music folder. They take up space until you choose **Delete for good**.
+- **Organise into folders** moves songs into folders by artist, album or genre, or into one folder. Covers and lyrics go with them. Songs with missing information stay where they are, and so do albums that would be mixed up with another of the same name.
+- **Clean up file names** gives files names such as `01 - Song.mp3`.
+- **Clean up artist and album names** makes different spellings the same, such as "Beatles" and "The Beatles".
+- **Fill in missing information** writes the names that Lazy Player guessed from folders and file names into the files.
+- **Save album covers** puts covers in the album folders as `cover.jpg`, or inside the songs, so that other programs can show them.
+- **Forget missing songs** takes songs out of the library whose files are gone.
+
+Have a backup of your music before you use these. **Undo** on the same page takes back the last change, then the one before it, also after a restart. It cannot bring back files that were deleted for good or songs that were forgotten. Playlists, favourites and the history follow files that are moved here.
+
+On Windows, a song that is playing cannot be changed. Stop the music first.
 
 ## Your data
 

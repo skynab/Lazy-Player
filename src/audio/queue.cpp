@@ -57,6 +57,17 @@ void Queue::append(std::vector<QueueItem> items) {
     if (!current_) current_ = 0;
 }
 
+bool Queue::relocate(std::int64_t track, std::int64_t now, const std::filesystem::path& path) {
+    bool found = false;
+    for (auto& item : items_) {
+        if (item.track != track) continue;
+        item.track = now;
+        item.path = path;
+        found = true;
+    }
+    return found;
+}
+
 void Queue::insertNext(std::vector<QueueItem> items) {
     if (!current_) return append(std::move(items));
     if (items.empty()) return;

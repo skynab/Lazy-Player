@@ -95,7 +95,7 @@ target_include_directories(lazy_audio PUBLIC src)
 target_include_directories(lazy_audio SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS} "${EBUR128_INCLUDE_DIR}")
 target_link_libraries(lazy_audio PRIVATE miniaudio_impl ${FFMPEG_LIBRARIES} "${EBUR128_LIBRARY}")
 
-add_library(lazy_core STATIC src/core/artwork.cpp src/core/files.cpp src/core/grouping.cpp src/core/guess.cpp
+add_library(lazy_core STATIC src/core/artwork.cpp src/core/files.cpp src/core/grouping.cpp src/core/guess.cpp src/core/health.cpp
   src/core/library.cpp src/core/lyrics.cpp src/core/playlist_file.cpp src/core/tags.cpp src/core/text.cpp)
 target_include_directories(lazy_core PUBLIC src)
 target_include_directories(lazy_core SYSTEM PRIVATE "${STB_INCLUDE_DIR}")
@@ -152,7 +152,7 @@ endif()
 
 # --- Tests ----------------------------------------------------------------------
 enable_testing()
-add_executable(lazy_tests tests/main.cpp tests/library_test.cpp tests/organise_test.cpp
+add_executable(lazy_tests tests/main.cpp tests/health_test.cpp tests/library_test.cpp tests/organise_test.cpp
   tests/player_test.cpp tests/queue_test.cpp tests/server_test.cpp tests/startup_test.cpp src/app/session.cpp src/desktop/startup.cpp)
 target_compile_definitions(lazy_tests PRIVATE TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data")
 target_link_libraries(lazy_tests PRIVATE lazy_core lazy_server miniaudio_impl SQLiteCpp TagLib::tag doctest::doctest httplib::httplib
@@ -160,6 +160,7 @@ target_link_libraries(lazy_tests PRIVATE lazy_core lazy_server miniaudio_impl SQ
 # Separate processes, so "ctest -j" can run them at the same time.
 # Changes what this computer starts at sign-in, so it only runs when LAZY_TEST_STARTUP is set, as on GitHub.
 add_test(NAME startup COMMAND lazy_tests --source-file=*startup_test.cpp)
+add_test(NAME health COMMAND lazy_tests --source-file=*health_test.cpp)
 add_test(NAME library COMMAND lazy_tests --source-file=*library_test.cpp)
 add_test(NAME organise COMMAND lazy_tests --source-file=*organise_test.cpp)
 add_test(NAME player COMMAND lazy_tests --source-file=*player_test.cpp)

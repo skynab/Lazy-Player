@@ -52,7 +52,8 @@ std::optional<std::string> readImage(const std::filesystem::path& path) {
     return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
-// Lower is better; -1 means the name does not look like a cover.
+}  // namespace
+
 int coverRank(const std::filesystem::path& path) {
     const auto ext = matchKey(toUtf8(path.extension()));
     if (ext != ".jpg" && ext != ".jpeg" && ext != ".png") return -1;
@@ -64,8 +65,6 @@ int coverRank(const std::filesystem::path& path) {
     if (name.find("front") != std::string::npos || name.find("cover") != std::string::npos) return 6;
     return -1;
 }
-
-}  // namespace
 
 std::optional<std::string> makeThumbnail(const std::string& image) {
     const auto* data = reinterpret_cast<const stbi_uc*>(image.data());

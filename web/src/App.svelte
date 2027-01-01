@@ -12,6 +12,7 @@
   import Browse from './views/Browse.svelte';
   import Devices from './views/Devices.svelte';
   import Folders from './views/Folders.svelte';
+  import Health from './views/Health.svelte';
   import Help from './views/Help.svelte';
   import History from './views/History.svelte';
   import LibraryFolders from './views/LibraryFolders.svelte';
@@ -105,6 +106,7 @@
           <a href="#/library" aria-current={section === 'library' ? 'page' : undefined}>
             {session.host.library.scanning ? t('Music folders (scanning)') : t('Music folders')}
           </a>
+          <a href="#/health" aria-current={section === 'health' ? 'page' : undefined}>{t('File health')}</a>
           <a href="#/share" aria-current={section === 'share' ? 'page' : undefined}>{t('Other devices')}</a>
         {/if}
         <a href="#/help" aria-current={section === 'help' ? 'page' : undefined}>{t('Help')}</a>
@@ -129,6 +131,8 @@
         <Folders />
       {:else if router.view === 'library'}
         <LibraryFolders />
+      {:else if router.view === 'health' && isHost}
+        <Health />
       {:else if router.view === 'help'}
         <Help />
       {:else if router.view === 'about'}

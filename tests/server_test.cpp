@@ -701,3 +701,61 @@ TEST_CASE("pairing blocks repeated guesses, then recovers") {
     CHECK(access.isPaired(*token));
     CHECK_FALSE(access.isPaired(""));
 }
+
+TEST_CASE("file health works on the host, moves what is in the queue, and can be undone") {
+    Fixture f(true);
+    f.addMusic();
+    const auto wait = [&] {
+        for (int i = 0; i < 500 && f.catalog.status().running; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        REQUIRE_FALSE(f.catalog.status().running);
+    };
+    const auto plan = [&](const json& body) {
+        const auto response = f.client.Post("/api/health/plan", body.dump(), "application/json");
+        REQUIRE(response);
+        REQUIRE(response->status == 200);
+        return json::parse(response->body);
+    };
+    CHECK(f.post("/api/health/plan", {{"tool", "nonsense"}}) == 400);
+    CHECK(f.post("/api/health/plan", {{"tool", "organise"}, {"option", "nonsense"}}) == 400);
+    CHECK(f.post("/api/health/apply", {{"id", ""}, {"items", {0}}}) == 409);
+
+    auto list = plan({{"tool", "tags"}});
+    REQUIRE(list["items"].size() == 3);
+    CHECK(f.post("/api/health/apply", {{"id", list["id"]}, {"items", json::array()}}) == 400);
+    REQUIRE(f.post("/api/health/apply", {{"id", list["id"]}, {"items", {0, 1, 2, 99}}}) == 200);
+    CHECK(f.post("/api/health/apply", {{"id", list["id"]}, {"items", {0}}}) == 409);  // only once
+    wait();
+    CHECK(f.get("/api/health")["result"]["done"] == 3);
+
+    const auto album = f.get("/api/albums")[0]["id"].get<int>();
+    const auto track = f.get("/api/albums/" + std::to_string(album))["tracks"][0]["id"].get<std::int64_t>();
+    REQUIRE(f.post("/api/queue/play", {{"tracks", {track}}}) == 200);
+    f.post("/api/player/pause");  // the song stays loaded
+    const auto old = f.player.queue().at(0).path;
+
+    list = plan({{"tool", "organise"}, {"option", "songs"}, {"rename", true}});
+    CHECK(list["leftOut"] == 1);  // the damaged one
+    REQUIRE(list["items"].size() == 3);
+    REQUIRE(f.post("/api/health/apply", {{"id", list["id"]}, {"items", {0, 1, 2}}}) == 200);
+    wait();
+    auto health = f.get("/api/health");
+    CAPTURE(health.dump());
+    CHECK(health["undo"]["tool"] == "organise");
+    const auto moved = f.player.queue().at(0);
+    CHECK(moved.track == track);
+    CHECK(moved.path != old);
+    CHECK(health["result"]["done"] == 3);
+
+    REQUIRE(f.post("/api/health/undo") == 200);
+    wait();
+    CHECK(f.player.queue().at(0).path == old);
+    CHECK(fs::exists(old));
+}
+
+TEST_CASE("other devices cannot reach file health, even when paired by sharing") {
+    Fixture f(false);
+    const auto device = f.pair();
+    CHECK(f.client.Get("/api/health", device)->status == 404);
+    for (const char* path : {"plan", "apply", "undo", "delete", "stop"})
+        CHECK(f.client.Post(std::string("/api/health/") + path, device, "{}", "application/json")->status == 404);
+}

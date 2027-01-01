@@ -46,7 +46,7 @@
 </script>
 
 <h1>{t('Music folders')}</h1>
-<p>{t('Lazy Player looks for music in these folders and everything inside them. It never changes your files.')}</p>
+<p>{t('Lazy Player looks for music in these folders and everything inside them. It changes your files only if you ask for it under File health.')}</p>
 
 {#if info}
   <ul class="folders">
@@ -97,6 +97,7 @@
 
   {#if Object.keys(info.attention).length}
     <h2>{t('May need a look')}</h2>
+    <p><a href="#/health">{t('File health has tools for duplicates and missing information')}</a></p>
     {#each Object.entries(info.attention) as [reason, files] (reason)}
       <details>
         <summary>{t(reasons[reason] ?? reason)} ({files.length.toLocaleString(language())})</summary>

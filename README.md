@@ -12,6 +12,7 @@ The [guide](docs/GUIDE.md) explains how to install and use it. The [plan](docs/P
 - look for missing album covers online, only when asked
 - show lyrics from tags or `.lrc` files, and what was played recently and most
 - notice new music by itself
+- tidy the files when asked: duplicates, folders, file names, spellings, missing tags and covers, with a preview and undo
 - browse by album, artist, genre, year or folder, search everything, and remember the queue for next time
 - speak English or Japanese, with room for other languages
 - follow the keyboard's media keys, and show the song in the system's own media controls
@@ -63,7 +64,7 @@ build/release/lazyplayer
 
 On macOS the program is `build/release/Lazy Player.app/Contents/MacOS/Lazy Player`. On Windows, `Lazy Player.exe` is the same program without a console window.
 
-Choose your music folder when asked. Lazy Player only reads your music files; it never changes them. It notices new and changed files by itself. Network drives do not always report changes; use "Scan again" under "Music folders" for those.
+Choose your music folder when asked. Lazy Player only reads your music files, unless you ask it to tidy them under "File health". It notices new and changed files by itself. Network drives do not always report changes; use "Scan again" under "Music folders" for those.
 
 You can also open a single file: `lazyplayer "path/to/song.flac"`, or drag it onto the program.
 

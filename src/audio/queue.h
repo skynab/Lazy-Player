@@ -34,6 +34,8 @@ public:
     bool move(std::uint64_t key, std::size_t to);
     void clear();
     bool select(std::uint64_t key);
+    // For a file that was moved, or replaced by another copy. Returns false if it is not here.
+    bool relocate(std::int64_t track, std::int64_t now, const std::filesystem::path& path);
 
     void setShuffle(bool on);
     bool shuffle() const { return shuffle_; }

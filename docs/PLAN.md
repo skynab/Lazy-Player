@@ -13,7 +13,7 @@ Status: approved, using the web-based interface. See the [README](../README.md) 
 - Milestone 5: packages for all three systems are built, installed and started by GitHub Actions; the Windows one was also tried by hand. Still to do before version 1.0: try each package on a clean computer, and decide whether to pay for signing.
 - On Windows the app can start at sign-in, hidden in the tray. Off unless asked for.
 - The interface can be translated, with one file for each language. Japanese is the first. The installer, the command line and messages before the window opens are still English.
-- Milestone 6 has begun: even volume, lyrics, listening history and looking up missing covers are built.
+- Milestone 6 has begun: even volume, lyrics, listening history, looking up missing covers and tidying the files are built.
 
 ## 1. Main design decision
 
@@ -72,7 +72,7 @@ OFPlayer is a useful guide for the interface: sidebar, album grid, queue, playba
 
 **Not planned:** video, cloud storage, accounts, access from outside the home.
 
-**Music files are read-only.** Version 1 never edits, moves or renames them. Library data is stored separately.
+**Music files are read-only unless a person asks.** Scanning and playing never edit, move or rename them. Only the "File health" page does (`src/core/health.h`), and only on the host: it shows a plan first, asks, writes each change down before making it, never overwrites a file, and can undo. Library data is stored separately.
 
 ## 3. Libraries
 
@@ -168,7 +168,7 @@ DRM-protected WMA and M4P files cannot be played. The scanner will list them as 
 | `/api/playlists`, `/api/favourites` | Read and edit |
 | `/api/player/*` | Control the host's playback |
 | `GET /api/events` | Live playback, scan and sharing updates, as server-sent events |
-| `/api/sharing/*`, `/api/library`, `/api/hosts` | Host only: sharing, paired devices, music folders, finding other hosts |
+| `/api/sharing/*`, `/api/library`, `/api/hosts`, `/api/health/*` | Host only: sharing, paired devices, music folders, finding other hosts, tidying the files |
 
 **Security**
 

@@ -13,6 +13,11 @@ int discFolder(std::string_view name) {
     return std::regex_match(name.data(), name.data() + name.size(), m, pattern) ? std::stoi(m[1]) : 0;
 }
 
+std::filesystem::path albumFolder(const std::filesystem::path& track) {
+    const auto folder = track.parent_path();
+    return discFolder(toUtf8(folder.filename())) ? folder.parent_path() : folder;
+}
+
 int takeDiscSuffix(std::string& album) {
     static const std::regex pattern(
         R"(^(.*\S)\s*(?:[(\[]\s*(?:cd|dis[ck])[\s._-]*(\d{1,2})[^)\]]*[)\]]|[\s,:-]+(?:cd|dis[ck])\s*(\d{1,2}))\s*$)",
