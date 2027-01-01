@@ -15,6 +15,7 @@
 #include "app/scan_command.h"
 #include "app/session.h"
 #include "audio/player.h"
+#include "core/files.h"
 #include "desktop/window.h"
 #include "server/catalog.h"
 #include "server/server.h"
@@ -27,9 +28,9 @@ static_assert(std::atomic<bool>::is_always_lock_free);
 constexpr const char* kHelp =
     "Usage: lazyplayer [options] [music file]\n"
     "       lazyplayer scan --help\n"
-    "  --share      let paired devices on the home network connect\n"
+    "  --share      let paired devices on the home network connect, for this run\n"
     "  --headless   run without a window (Ctrl+C to stop)\n"
-    "  --port N     use port N (default 7780)\n"
+    "  --port N     use port N, and the next one for other devices (default 7780)\n"
     "  --data FOLDER  keep the library in FOLDER\n"
     "  --version    show the version\n"
     "  --help       show this help\n";
@@ -99,8 +100,8 @@ int run(const std::vector<std::filesystem::path>& args) {
             const auto [end, error] =
                 std::from_chars(text.data(), text.data() + text.size(), options.port);
             if (error != std::errc{} || end != text.data() + text.size() || options.port < 1 ||
-                options.port > 65535) {
-                std::cerr << "The port must be a number from 1 to 65535.\n";
+                options.port > 65534) {
+                std::cerr << "The port must be a number from 1 to 65534.\n";
                 return 2;
             }
         } else if (track.empty() && !arg.u8string().starts_with(u8"--")) {
@@ -133,6 +134,7 @@ int run(const std::vector<std::filesystem::path>& args) {
             return complain("The file could not be opened. MP3, FLAC and WAV are supported so far.");
     }
 
+    options.sharingFile = data / "sharing.json";
     lazy::Server server(player, catalog, options);
     if (!server.start())
         return complain("Port " + std::to_string(options.port) +
@@ -147,15 +149,22 @@ int run(const std::vector<std::filesystem::path>& args) {
 
     const auto url = "http://127.0.0.1:" + std::to_string(server.port()) + "/";
     std::cout << "This computer: " << url << "\n";
-    if (options.share)
-        std::cout << "Other devices: " << server.shareUrl()
-                  << "\nPairing code:  " << server.pairingCode() << "\n";
+    auto code = server.pairingCode();
+    if (server.sharePort())
+        std::cout << "Other devices: " << server.shareUrl() << "\nPairing code:  " << code << "\n";
     std::cout << std::flush;
+    if (options.share && !server.sharePort())
+        std::cerr << "Port " << options.port + 1 << " is in use, so other devices cannot connect.\n";
 
     if (headless) {
         std::signal(SIGINT, [](int) { quit = true; });
         std::signal(SIGTERM, [](int) { quit = true; });
-        while (!quit) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        while (!quit) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if (!server.sharePort() || server.pairingCode() == code) continue;
+            code = server.pairingCode();  // it changes when a device is removed
+            std::cout << "Pairing code:  " << code << std::endl;
+        }
     } else {
         try {
             lazy::runWindow(url);

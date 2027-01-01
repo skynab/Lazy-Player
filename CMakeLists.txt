@@ -14,6 +14,8 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(doctest CONFIG REQUIRED)
 find_package(taglib CONFIG REQUIRED)
 find_package(SQLiteCpp CONFIG REQUIRED)
+find_package(unofficial-nayuki-qr-code-generator CONFIG REQUIRED)
+find_path(MDNS_INCLUDE_DIR mdns.h REQUIRED)
 find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 find_path(STB_INCLUDE_DIR stb_image.h REQUIRED)
 
@@ -83,16 +85,21 @@ add_library(lazy_audio STATIC src/audio/player.cpp src/audio/queue.cpp)
 target_include_directories(lazy_audio PUBLIC src)
 target_link_libraries(lazy_audio PRIVATE miniaudio_impl)
 
-add_library(lazy_core STATIC src/core/artwork.cpp src/core/grouping.cpp src/core/guess.cpp
+add_library(lazy_core STATIC src/core/artwork.cpp src/core/files.cpp src/core/grouping.cpp src/core/guess.cpp
   src/core/library.cpp src/core/tags.cpp src/core/text.cpp)
 target_include_directories(lazy_core PUBLIC src)
 target_include_directories(lazy_core SYSTEM PRIVATE "${STB_INCLUDE_DIR}")
 target_link_libraries(lazy_core PUBLIC Threads::Threads PRIVATE TagLib::tag SQLiteCpp)
 
-add_library(lazy_server STATIC src/server/access.cpp src/server/catalog.cpp src/server/network.cpp
-  src/server/server.cpp "${WEB_CPP}")
+add_library(lazy_server STATIC src/server/access.cpp src/server/catalog.cpp src/server/discovery.cpp
+  src/server/network.cpp src/server/server.cpp "${WEB_CPP}")
 target_link_libraries(lazy_server PUBLIC lazy_audio lazy_core
-  PRIVATE httplib::httplib nlohmann_json::nlohmann_json)
+  PRIVATE httplib::httplib nlohmann_json::nlohmann_json
+  unofficial::nayuki-qr-code-generator::nayuki-qr-code-generator)
+target_include_directories(lazy_server SYSTEM PRIVATE "${MDNS_INCLUDE_DIR}")
+if(WIN32)
+  target_link_libraries(lazy_server PRIVATE ws2_32 iphlpapi)
+endif()
 
 add_executable(lazyplayer src/app/main.cpp src/app/scan_command.cpp src/app/session.cpp src/desktop/window.cpp)
 target_compile_definitions(lazyplayer PRIVATE LAZY_VERSION="${PROJECT_VERSION}")
@@ -111,4 +118,7 @@ add_test(NAME library COMMAND lazy_tests --source-file=*library_test.cpp)
 add_test(NAME organise COMMAND lazy_tests --source-file=*organise_test.cpp)
 add_test(NAME player COMMAND lazy_tests --source-file=*player_test.cpp)
 add_test(NAME queue COMMAND lazy_tests --source-file=*queue_test.cpp)
-add_test(NAME server COMMAND lazy_tests --source-file=*server_test.cpp)
+# The server tests mostly wait, so they are split by name. Every test is in exactly one half.
+set(NETWORK_TESTS "*shar*,*device*,*hear*,*copies*,*copy*")
+add_test(NAME server COMMAND lazy_tests --source-file=*server_test.cpp "--test-case-exclude=${NETWORK_TESTS}")
+add_test(NAME sharing COMMAND lazy_tests --source-file=*server_test.cpp "--test-case=${NETWORK_TESTS}")

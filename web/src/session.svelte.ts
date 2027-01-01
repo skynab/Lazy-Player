@@ -18,6 +18,12 @@ class Session {
   output = $state<'host' | 'here'>('host');
 
   #chosen = false;
+  #events: EventSource | null = null;
+  #retry = 0;
+  #newest = 0;
+  // The host sends its position only when it jumps. In between, the clock moves it along.
+  #receivedAt = 0;
+  #clock = $state(0);
   #hostQueue = $state.raw<QueueEntry[]>([]);
   #hostQueueVersion = 0;
   #failures: number | null = null;
@@ -73,9 +79,11 @@ class Session {
     return this.onHost ? this.#hostQueue : this.#queue;
   }
   get now() {
-    return this.onHost
-      ? (this.host?.player ?? { playing: false, position: 0, duration: 0, volume: 1 })
-      : this.#here;
+    if (!this.onHost) return this.#here;
+    const player = this.host?.player;
+    if (!player) return { playing: false, position: 0, duration: 0, volume: 1 };
+    const passed = player.playing ? Math.max(0, this.#clock - this.#receivedAt) / 1000 : 0;
+    return { ...player, position: Math.min(player.position + passed, player.duration || Infinity) };
   }
   get shuffle() {
     return this.onHost ? (this.host?.player.shuffle ?? false) : this.#shuffle;
@@ -85,10 +93,10 @@ class Session {
   }
 
   // Runs something that may fail, and shows the reason if it does.
-  async attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
+  async attempt<T>(work: () => Promise<T>, asked = true): Promise<T | undefined> {
     try {
       const result = await work();
-      this.error = '';
+      if (asked) this.error = '';
       return result;
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) this.needsPairing = true;
@@ -97,9 +105,47 @@ class Session {
     }
   }
 
+  // Follows the host's state for as long as the page can be seen. Returns a function that stops.
+  follow() {
+    const update = () => {
+      if (document.hidden) this.#disconnect();
+      else void this.connect();
+    };
+    const timer = setInterval(() => {
+      if (!document.hidden && this.onHost && this.host?.player.playing) this.#clock = performance.now();
+    }, 250);
+    document.addEventListener('visibilitychange', update);
+    update();
+    return () => {
+      document.removeEventListener('visibilitychange', update);
+      clearInterval(timer);
+      this.#disconnect();
+    };
+  }
+
+  async connect() {
+    this.#disconnect();
+    this.#newest = 0; // the host may have restarted
+    await this.refresh();
+    if (document.hidden || this.needsPairing || this.#events) return;
+    const events = (this.#events = new EventSource('/api/events'));
+    events.onmessage = (e) => void this.attempt(() => this.accept(JSON.parse(e.data)), false);
+    events.onerror = () => {
+      this.#disconnect();
+      // Asking for the state shows whether the host has gone or this device was removed.
+      this.#retry = window.setTimeout(() => void this.connect(), 1500);
+    };
+  }
+
+  #disconnect() {
+    clearTimeout(this.#retry);
+    this.#events?.close();
+    this.#events = null;
+  }
+
   async refresh() {
     try {
-      await this.#accept(await get<HostState>('state'));
+      await this.accept(await get<HostState>('state'));
       this.needsPairing = false;
       if (this.error.startsWith('The host is not responding')) this.error = '';
     } catch (e) {
@@ -108,7 +154,10 @@ class Session {
     }
   }
 
-  async #accept(state: HostState) {
+  async accept(state: HostState) {
+    if (state.number <= this.#newest) return; // a newer one came first
+    this.#newest = state.number;
+    this.#clock = this.#receivedAt = performance.now();
     this.host = state;
     if (!this.#chosen) {
       this.#chosen = true;
@@ -125,7 +174,7 @@ class Session {
   }
 
   #send(path: string, body?: object) {
-    return this.attempt(async () => this.#accept(await post<HostState>(path, body)));
+    return this.attempt(async () => this.accept(await post<HostState>(path, body)));
   }
 
   choose(output: 'host' | 'here') {

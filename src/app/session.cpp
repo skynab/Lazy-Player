@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <fstream>
-#include <iterator>
 #include <nlohmann/json.hpp>
 #include <vector>
 
@@ -51,22 +49,6 @@ void restoreSession(const std::string& text, Player& player, const Catalog& cata
     } catch (const json::exception&) {
         // A damaged session only means starting with an empty queue.
     }
-}
-
-std::string readFile(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), {}};
-}
-
-void writeFile(const std::filesystem::path& file, const std::string& text) {
-    auto temporary = file;
-    temporary += ".tmp";
-    {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        if (!(out << text) || !out.flush()) return;
-    }
-    std::error_code ignored;
-    std::filesystem::rename(temporary, file, ignored);
 }
 
 }  // namespace lazy

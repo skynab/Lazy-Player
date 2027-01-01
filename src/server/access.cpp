@@ -36,11 +36,32 @@ bool isIpv4(std::string_view s) {
     }
 }
 
+std::int64_t unixTime() {
+    using namespace std::chrono;
+    return duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+}
+
+std::string newCode() { return randomString(kCodeAlphabet, 6); }
+
+// Takes the same time wherever the first difference is, so timing gives nothing away.
+bool sameSecret(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    unsigned char difference = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) difference |= static_cast<unsigned char>(a[i] ^ b[i]);
+    return difference == 0;
+}
+
 }  // namespace
 
-Access::Access() : code_(randomString(kCodeAlphabet, 6)) {}
+Access::Access(std::vector<Device> devices, std::function<void(const std::vector<Device>&)> changed)
+    : code_(newCode()), devices_(std::move(devices)), changed_(std::move(changed)) {}
 
-std::optional<std::string> Access::pair(std::string_view code, Clock::time_point now) {
+std::string Access::code() const {
+    std::scoped_lock lock(mutex_);
+    return code_;
+}
+
+std::optional<std::string> Access::pair(std::string_view code, std::string name, Clock::time_point now) {
     std::string cleaned;
     for (char c : code)
         if (c != ' ' && c != '-')
@@ -48,7 +69,7 @@ std::optional<std::string> Access::pair(std::string_view code, Clock::time_point
 
     std::scoped_lock lock(mutex_);
     if (now < blockedUntil_) return std::nullopt;
-    if (cleaned != code_) {
+    if (!sameSecret(cleaned, code_)) {
         if (++failures_ >= 5) {
             failures_ = 0;
             blockedUntil_ = now + std::chrono::minutes(1);
@@ -56,12 +77,53 @@ std::optional<std::string> Access::pair(std::string_view code, Clock::time_point
         return std::nullopt;
     }
     failures_ = 0;
-    return *tokens_.insert(randomString(kHex, 64)).first;
+    devices_.push_back({randomId(), std::move(name), randomString(kHex, 64), unixTime()});
+    if (changed_) changed_(devices_);
+    return devices_.back().token;
 }
 
-bool Access::isPaired(const std::string& token) const {
+bool Access::isPaired(const std::string& token) {
+    if (token.empty()) return false;
     std::scoped_lock lock(mutex_);
-    return tokens_.contains(token);
+    const auto it = std::ranges::find_if(devices_, [&](const Device& d) { return sameSecret(d.token, token); });
+    if (it == devices_.end()) return false;
+    if (const auto now = unixTime(); now - it->seen >= 600 || now < it->seen) {
+        it->seen = now;
+        if (changed_) changed_(devices_);
+    }
+    return true;
+}
+
+std::vector<Device> Access::devices() const {
+    std::scoped_lock lock(mutex_);
+    return devices_;
+}
+
+bool Access::remove(const std::string& id) {
+    std::scoped_lock lock(mutex_);
+    if (std::erase_if(devices_, [&](const Device& d) { return d.id == id; }) == 0) return false;
+    code_ = newCode();
+    if (changed_) changed_(devices_);
+    return true;
+}
+
+void Access::save() const {
+    std::scoped_lock lock(mutex_);
+    if (changed_) changed_(devices_);
+}
+
+std::string randomId() { return randomString(kHex, 16); }
+
+std::string deviceName(std::string_view agent) {
+    const auto has = [&](std::string_view text) { return agent.find(text) != std::string_view::npos; };
+    if (has("iPhone")) return "iPhone";
+    if (has("iPad")) return "iPad";
+    if (has("Android")) return has("Mobile") ? "Android phone" : "Android tablet";
+    const std::string system = has("Windows") ? "Windows PC" : has("Macintosh") ? "Mac or iPad" : has("Linux") ? "Linux PC" : "";
+    // Edge and Chrome also claim to be the browsers listed after them.
+    const std::string browser = has("Edg/") ? "Edge" : has("Firefox/") ? "Firefox" : has("Chrome/") ? "Chrome" : has("Safari/") ? "Safari" : "";
+    if (system.empty()) return "Other device";
+    return browser.empty() ? system : system + " (" + browser + ")";
 }
 
 bool isAllowedHost(std::string_view host, bool sharing) {

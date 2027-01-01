@@ -7,6 +7,7 @@ Status: approved, using the web-based interface. See the [README](../README.md) 
 - Milestone 0 is built and works on Windows. Still to check: a real phone, macOS and Linux.
 - Milestone 1 is built. Still to check: a real music collection.
 - Milestone 2 is built and works on Windows. Still to check: everyday use. Browsing by folder is not done yet, and the "choose a folder" dialog exists only on Windows; other systems use a text box.
+- Milestone 3 is built and tested on one Windows PC. Still to check: a real phone, a second computer, and finding other computers over a real network. Keeping the host awake while it streams is not done; it moves to milestone 4.
 
 ## 1. Main design decision
 
@@ -77,7 +78,7 @@ Licences were checked on 31 December 2026 against each project's repository or w
 | Reading tags and cover art | TagLib 2.x | LGPL 2.1 or MPL; use it under MPL |
 | Other formats (see section 4) | FFmpeg libraries | LGPL 2.1+ when built without GPL parts |
 | Database | SQLite, through SQLiteCpp | Public domain †; MIT |
-| Web server, WebSocket | cpp-httplib | MIT |
+| Web server | cpp-httplib | MIT |
 | JSON | nlohmann/json | MIT |
 | Desktop window | webview | MIT |
 | Finding the host on the network | mjansson/mdns | Public domain |
@@ -140,7 +141,7 @@ DRM-protected WMA and M4P files cannot be played. The scanner will list them as 
 
 ## 6. Home streaming
 
-**Connecting a device:** the host shows an address and QR code. The phone opens it and enters a short pairing code once. Installed desktop copies also find the host automatically through mDNS.
+**Connecting a device:** the host shows a QR code, which opens the page and pairs the phone in one step, and an address with a short code to type. A device is paired once. Installed desktop copies find other hosts through mDNS when asked to look.
 
 **Two ways to play**
 
@@ -156,12 +157,14 @@ DRM-protected WMA and M4P files cannot be played. The scanner will list them as 
 | `GET /api/artwork/{id}?size=` | Cover images |
 | `/api/playlists`, `/api/favourites` | Read and edit |
 | `/api/player/*` | Control the host's playback |
-| `WS /api/events` | Live playback and scan updates |
+| `GET /api/events` | Live playback, scan and sharing updates, as server-sent events |
+| `/api/sharing/*`, `/api/library`, `/api/hosts` | Host only: sharing, paired devices, music folders, finding other hosts |
 
 **Security**
 
-- Network sharing is off until turned on. Until then the server accepts only connections from the same computer.
-- Other devices need a paired token, which can be revoked.
+- Network sharing is off until turned on. Until then nothing listens on the network.
+- The host uses one port and other devices use the next. Host-only controls do not exist on the second port.
+- Other devices need a paired token, which can be revoked. Revoking also changes the pairing code.
 - Requests use track IDs, never file paths, so clients cannot ask for arbitrary files.
 - The server checks the `Host` and `Origin` headers, so other websites cannot control the player.
 - Traffic is plain HTTP on the home network. The router must not forward the port to the internet.
@@ -200,7 +203,7 @@ Each one ends with something that can be run and checked.
 | 1 | **Library.** Scanner, database, album grouping, artwork | A command-line scan of the real collection gives sensible albums; a second scan skips unchanged files |
 | 2 | **Desktop player.** Audio engine, queue, gapless, browsing, search, playback bar | It can replace your current player for MP3 and FLAC on the host |
 | 3 | **Home streaming.** Sharing switch, pairing, QR code, play on device, remote control | A phone and a second PC play different songs at once; an unpaired device is refused |
-| 4 | **Everyday features.** Playlists, favourites, M3U, FFmpeg formats and conversion, media keys, tray, folder watching | WMA and M4A files play on the host and on a phone |
+| 4 | **Everyday features.** Playlists, favourites, M3U, FFmpeg formats and conversion, media keys, tray, folder watching, keeping the host awake while it streams | WMA and M4A files play on the host and on a phone |
 | 5 | **Version 1 release.** Installers, About page, licence checks, user guide | A clean Windows, macOS and Linux machine can install and run it |
 | 6 | **Later.** Lyrics, ReplayGain, tag editing, mobile apps | Chosen after using version 1 |
 

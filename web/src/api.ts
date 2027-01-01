@@ -37,6 +37,7 @@ export interface QueueEntry {
   track: Track;
 }
 export interface HostState {
+  number: number; // higher is newer
   isHost: boolean;
   player: {
     available: boolean;
@@ -53,7 +54,13 @@ export interface HostState {
     failedTitle: string;
   };
   library: { version: number; scanning: boolean; done: number; total: number; problem?: string };
-  sharing?: { url: string; code: string };
+  sharing?: {
+    on: boolean;
+    urls: string[];
+    code: string;
+    problem: string;
+    devices: { id: string; name: string; seen: number }[];
+  };
 }
 export interface LibraryInfo {
   folders: string[];

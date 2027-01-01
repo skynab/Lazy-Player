@@ -9,6 +9,8 @@
     {"name": "stb", "version": "2026-08-02", "licence": "MIT OR Unlicense", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/nothings/stb", "purpose": "Cover image resizing"},
     {"name": "zlib", "version": "1.4", "licence": "Zlib", "kind": "shipped", "source": "vcpkg", "url": "https://www.zlib.net/", "purpose": "Used by TagLib"},
     {"name": "utfcpp", "version": "5.0.2", "licence": "BSL-1.0", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/nemtrif/utfcpp", "purpose": "Used by TagLib"},
+    {"name": "mdns", "version": "1.4.3", "licence": "Unlicense", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/mjansson/mdns", "purpose": "Finds other copies of Lazy Player on the home network; public domain"},
+    {"name": "nayuki-qr-code-generator", "version": "1.8.0", "licence": "MIT", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/nayuki/QR-Code-generator", "purpose": "QR code for connecting a phone"},
     {"name": "webview", "version": "0.12.0", "licence": "MIT", "kind": "shipped", "source": "cmake", "url": "https://github.com/webview/webview", "purpose": "Desktop window"},
     {"name": "svelte", "version": "5.64.0", "licence": "MIT", "kind": "shipped", "source": "npm", "url": "https://github.com/sveltejs/svelte", "purpose": "Web interface"},
     {"name": "esm-env", "version": "1.2.2", "licence": "MIT", "kind": "shipped", "source": "npm", "url": "https://github.com/benmccann/esm-env", "purpose": "Used by Svelte"},

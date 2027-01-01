@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -8,12 +9,18 @@ class Catalog;
 class Player;
 
 struct ServerOptions {
-    int port = 7780;              // 0 picks any free port
-    bool share = false;           // false: only this computer can connect
-    bool trustThisComputer = true;  // tests turn this off to act like another device
+    int port = 7780;     // other devices use the next port; 0 picks any free ports
+    bool share = false;  // turn sharing on for this run, whatever was saved
+    std::filesystem::path sharingFile;  // remembers paired devices and the sharing switch; "" for nowhere
+    std::string shareAddress = "0.0.0.0";  // where other devices connect; tests stay on this computer
+    bool announce = true;  // let other copies of Lazy Player find this one while sharing
 };
 
 // Serves the web interface, the API, and the music itself.
+//
+// This computer and other devices use separate ports. Only the first one has the
+// host's own controls, and it cannot be reached from the network. The second one
+// is open only while sharing is on.
 class Server {
 public:
     Server(Player& player, Catalog& catalog, ServerOptions options);
@@ -24,7 +31,9 @@ public:
     bool start();  // false if the port is not available
     void stop();
     int port() const;
-    const std::string& pairingCode() const;
+
+    int sharePort() const;  // 0 when not sharing
+    std::string pairingCode() const;
     std::string shareUrl() const;  // "" when not sharing or not on a network
 
 private:

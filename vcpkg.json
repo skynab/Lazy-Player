@@ -6,7 +6,9 @@
   "dependencies": [
     { "name": "cpp-httplib", "default-features": false },
     "doctest",
+    "mdns",
     "miniaudio",
+    "nayuki-qr-code-generator",
     "nlohmann-json",
     { "name": "sqlite3", "features": ["fts5"] },
     "sqlitecpp",

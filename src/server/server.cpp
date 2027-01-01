@@ -3,18 +3,25 @@
 #include "server/server.h"
 
 #include <nlohmann/json.hpp>
+#include <qrcodegen.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <mutex>
 #include <optional>
 #include <thread>
 
 #include "audio/player.h"
+#include "core/files.h"
 #include "core/text.h"
 #include "server/access.h"
 #include "server/catalog.h"
+#include "server/discovery.h"
 #include "server/network.h"
 #include "server/web_assets.h"
 
@@ -41,10 +48,6 @@ std::string mimeType(const std::filesystem::path& path) {
     if (ext == ".mp3") return "audio/mpeg";
     if (ext == ".wav") return "audio/wav";
     return "application/octet-stream";
-}
-
-bool isLoopback(const std::string& address) {
-    return address.starts_with("127.") || address == "::1";
 }
 
 void fail(httplib::Response& res, int status, const char* message) {
@@ -106,38 +109,217 @@ std::optional<T> field(const json& body, const char* name) {
 
 constexpr std::array<const char*, 3> kRepeatNames = {"off", "all", "one"};
 
+// Two programs must not share a port, or the second copy would appear to start and
+// then receive only some of the requests. The library's own default allows it.
+void ownPort(socket_t s) {
+#ifdef _WIN32
+    const int option = SO_EXCLUSIVEADDRUSE;
+#else
+    const int option = SO_REUSEADDR;  // here this only means restarting without a wait
+#endif
+    const int on = 1;
+    setsockopt(s, SOL_SOCKET, option, reinterpret_cast<const char*>(&on), sizeof(on));
+}
+
+// A QR code as a picture, with the white border that cameras need.
+std::string qrPicture(const std::string& text) {
+    const auto qr = qrcodegen::QrCode::encodeText(text.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
+    const auto size = std::to_string(qr.getSize() + 8);
+    std::string path;
+    for (int y = 0; y < qr.getSize(); ++y)
+        for (int x = 0; x < qr.getSize(); ++x)
+            if (qr.getModule(x, y))
+                path += "M" + std::to_string(x + 4) + " " + std::to_string(y + 4) + "h1v1h-1z";
+    return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 " + size + " " + size +
+           "\" shape-rendering=\"crispEdges\"><path fill=\"#fff\" d=\"M0 0h" + size + "v" + size +
+           "H0z\"/><path d=\"" + path + "\"/></svg>";
+}
+
+struct SavedSharing {
+    bool on = false;
+    std::vector<Device> devices;
+};
+
+SavedSharing readSharing(const std::filesystem::path& file) {
+    SavedSharing out;
+    if (file.empty()) return out;
+    try {
+        const auto saved = json::parse(readFile(file));
+        out.on = saved.at("on").get<bool>();
+        for (const auto& d : saved.at("devices")) {
+            Device device{d.at("id").get<std::string>(), d.at("name").get<std::string>(),
+                          d.at("token").get<std::string>(), d.at("seen").get<std::int64_t>()};
+            if (device.token.size() == 64) out.devices.push_back(std::move(device));
+        }
+    } catch (const json::exception&) {
+        // Without a readable file, sharing is off and devices have to pair again.
+        return {};
+    }
+    return out;
+}
+
 }  // namespace
 
 struct Server::Impl {
+    // One port. "shared" is the one for other devices.
+    struct Listener {
+        explicit Listener(bool isShared) : shared(isShared) {}
+        httplib::Server http;
+        std::thread thread;
+        const bool shared;
+        int port = 0;
+    };
+
     Player& player;
     Catalog& catalog;
-    ServerOptions options;
+    const ServerOptions options;
+    const std::string instanceId = randomId();
+    Listener local{false};
+
+    std::mutex switchMutex;  // held while sharing is being turned on or off
+    mutable std::mutex mutex;  // guards the members below
+    std::unique_ptr<Listener> shared;
+    std::unique_ptr<Announcer> announcer;
+    std::string problem;  // why sharing could not be turned on, or ""
+    bool remembered = false;  // the sharing switch, as saved
+    mutable std::vector<std::string> addresses;
+    mutable std::chrono::steady_clock::time_point addressesRead{};
+
     Access access;
-    httplib::Server http;
-    std::thread thread;
-    int port = 0;
 
-    bool isHost(const httplib::Request& req) const {
-        return options.trustThisComputer && isLoopback(req.remote_addr);
-    }
-    bool isAllowed(const httplib::Request& req) const {
-        return isHost(req) ||
-               access.isPaired(cookieValue(req.get_header_value("Cookie"), kCookie));
+    // Numbers the states that are sent, so that a browser can ignore one that arrives late.
+    mutable std::mutex stateMutex;
+    mutable std::int64_t stateNumber =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count();
+
+    std::mutex eventMutex;
+    std::condition_variable eventWake;
+    bool stopping = false;
+
+    Impl(Player& p, Catalog& c, ServerOptions o) : Impl(p, c, o, readSharing(o.sharingFile)) {}
+    Impl(Player& p, Catalog& c, ServerOptions o, SavedSharing saved)
+        : player(p), catalog(c), options(std::move(o)), remembered(saved.on),
+          access(std::move(saved.devices), [this](const std::vector<Device>& devices) { save(devices); }) {
+        routes(local);
     }
 
-    std::string shareUrl() const {
-        if (!options.share) return {};
-        const auto address = localAddress();
-        return address.empty() ? "" : "http://" + address + ":" + std::to_string(port);
+    // Called by "access" while it is locked, so this must not use it.
+    void save(const std::vector<Device>& devices) const {
+        if (options.sharingFile.empty()) return;
+        json list = json::array();
+        for (const auto& d : devices)
+            list.push_back({{"id", d.id}, {"name", d.name}, {"token", d.token}, {"seen", d.seen}});
+        std::scoped_lock lock(mutex);
+        writeFile(options.sharingFile, json{{"on", remembered}, {"devices", list}}.dump());
     }
 
-    void sendState(const httplib::Request& req, httplib::Response& res) const {
+    bool listen(Listener& l, const std::string& address, int port) {
+        l.http.set_socket_options(ownPort);
+        if (port == 0) {
+            l.port = l.http.bind_to_any_port(address);
+            if (l.port <= 0) return false;
+        } else {
+            if (!l.http.bind_to_port(address, port)) return false;
+            l.port = port;
+        }
+        l.thread = std::thread([&l] { l.http.listen_after_bind(); });
+        l.http.wait_until_ready();
+        return true;
+    }
+
+    bool startSharing() {
+        std::scoped_lock switching(switchMutex);
+        {
+            std::scoped_lock lock(mutex);
+            if (shared) return true;
+        }
+        auto listener = std::make_unique<Listener>(true);
+        routes(*listener);
+        const int port = options.port == 0 ? 0 : options.port + 1;
+        const bool ok = listen(*listener, options.shareAddress, port);
+        std::unique_ptr<Announcer> announce;
+        if (ok && options.announce) announce = std::make_unique<Announcer>(computerName(), instanceId, listener->port);
+        std::scoped_lock lock(mutex);
+        problem = ok ? "" : "Port " + std::to_string(port) + " is used by another program, so sharing could not start.";
+        if (!ok) return false;
+        shared = std::move(listener);
+        announcer = std::move(announce);
+        return true;
+    }
+
+    // Returns when every device has been disconnected.
+    void stopSharing() {
+        std::scoped_lock switching(switchMutex);
+        std::unique_ptr<Listener> listener;
+        std::unique_ptr<Announcer> announce;
+        {
+            std::scoped_lock lock(mutex);
+            listener = std::move(shared);
+            announce = std::move(announcer);
+            problem.clear();
+        }
+        if (!listener) return;
+        listener->http.stop();
+        listener->thread.join();
+    }
+
+    void setSharing(bool on) {
+        if (on) startSharing();
+        else stopSharing();
+        {
+            std::scoped_lock lock(mutex);
+            remembered = on && shared;
+        }
+        access.save();
+    }
+
+    int sharePort() const {
+        std::scoped_lock lock(mutex);
+        return shared ? shared->port : 0;
+    }
+
+    // Every address other devices could use, the most likely one first.
+    std::vector<std::string> shareUrls() const {
+        std::scoped_lock lock(mutex);
+        std::vector<std::string> out;
+        if (!shared) return out;
+        // Looking them up takes a moment, and they seldom change.
+        const auto now = std::chrono::steady_clock::now();
+        if (addressesRead == std::chrono::steady_clock::time_point{} || now - addressesRead > std::chrono::seconds(5)) {
+            addresses = localAddresses();
+            addressesRead = now;
+        }
+        for (const auto& address : addresses)
+            out.push_back("http://" + address + ":" + std::to_string(shared->port));
+        return out;
+    }
+
+    // Opens the page and pairs in one step. The code is after the "#", so browsers
+    // do not send it to the server or keep it in the address of other requests.
+    std::string pairingLink() const {
+        const auto urls = shareUrls();
+        return urls.empty() ? "" : urls[0] + "/#/pair/" + access.code();
+    }
+
+    json sharingState() const {
+        json devices = json::array();
+        for (const auto& d : access.devices()) devices.push_back({{"id", d.id}, {"name", d.name}, {"seen", d.seen}});
+        json body{{"on", sharePort() != 0}, {"urls", shareUrls()}, {"code", access.code()}, {"devices", devices}};
+        std::scoped_lock lock(mutex);
+        body["problem"] = problem;
+        return body;
+    }
+
+    json state(bool isHost) const {
+        std::scoped_lock order(stateMutex);
         const auto s = player.state();
         const auto scan = catalog.status();
         const auto current = s.key ? catalog.track(s.track) : std::nullopt;
         const auto failed = s.failures ? catalog.track(s.failedTrack) : std::nullopt;
         json body{
-            {"isHost", isHost(req)},
+            {"number", ++stateNumber},
+            {"isHost", isHost},
             {"player",
              {{"available", s.available},
               {"playing", s.playing},
@@ -157,15 +339,70 @@ struct Server::Impl {
               {"done", scan.done},
               {"total", scan.total}}},
         };
-        if (isHost(req)) {
+        if (isHost) {
             body["library"]["problem"] = scan.problem;  // may name folders, so only for the host
-            // Only the host sees the code; a paired device has no need for it.
-            if (options.share) body["sharing"] = {{"url", shareUrl()}, {"code", access.code()}};
+            body["sharing"] = sharingState();  // has the pairing code
         }
-        send(res, body);
+        return body;
     }
 
-    void control(const httplib::Request& req, httplib::Response& res) {
+    void sendState(bool isHost, httplib::Response& res) const { send(res, state(isHost)); }
+
+    // Sends the state now and after every change, for as long as the page is open.
+    void sendEvents(const httplib::Request& req, httplib::Response& res, bool isHost) {
+        using Clock = std::chrono::steady_clock;
+        struct Sent {
+            std::string text;  // without the parts that change all the time
+            double position = 0;
+            bool playing = false;
+            Clock::time_point at{};
+        };
+        res.set_header("Cache-Control", "no-store");
+        res.set_chunked_content_provider(
+            "text/event-stream",
+            [this, isHost, token = tokenOf(req), sent = std::make_shared<Sent>()](std::size_t, httplib::DataSink& sink) {
+                {
+                    std::unique_lock lock(eventMutex);
+                    if (sent->at != Clock::time_point{})
+                        eventWake.wait_for(lock, std::chrono::milliseconds(200), [this] { return stopping; });
+                    if (stopping) return false;
+                }
+                // Ending the stream makes a removed device ask again, and be refused.
+                if (!isHost && !access.isPaired(token)) return false;
+                auto body = state(isHost);
+                const auto full = body.dump(-1, ' ', false, json::error_handler_t::replace);
+                const double position = body["player"]["position"];
+                body.erase("number");
+                body["player"].erase("position");
+                auto text = body.dump(-1, ' ', false, json::error_handler_t::replace);
+
+                // The page moves the position along by itself, so only jumps are news.
+                const auto now = Clock::now();
+                const double passed = std::chrono::duration<double>(now - sent->at).count();
+                const double expected = sent->position + (sent->playing ? passed : 0);
+                std::string message;
+                if (text != sent->text || std::abs(position - expected) > 0.3) {
+                    message = "data: " + full + "\n\n";
+                    *sent = {std::move(text), position, body["player"]["playing"].get<bool>(), now};
+                } else if (passed > 15) {
+                    message = "data: " + full + "\n\n";  // also finds out if the page has gone
+                    sent->position = position;
+                    sent->at = now;
+                }
+                return message.empty() || sink.write(message.data(), message.size());
+            });
+    }
+
+    static std::string tokenOf(const httplib::Request& req) {
+        return cookieValue(req.get_header_value("Cookie"), kCookie);
+    }
+    // Renewed on use, because browsers forget cookies after about a year.
+    static void setToken(httplib::Response& res, const std::string& token) {
+        res.set_header("Set-Cookie",
+                       std::string(kCookie) + "=" + token + "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict");
+    }
+
+    void control(const httplib::Request& req, httplib::Response& res, bool isHost) {
         const std::string action = req.matches[1];
         const auto body = json::parse(req.body, nullptr, false);
         if (action == "play") {
@@ -191,10 +428,10 @@ struct Server::Impl {
             if (action == "volume") player.setVolume(static_cast<float>(*value));
             else if (!player.seek(*value)) return fail(res, 409, "Nothing is loaded");
         }
-        sendState(req, res);
+        sendState(isHost, res);
     }
 
-    void changeQueue(const httplib::Request& req, httplib::Response& res) {
+    void changeQueue(const httplib::Request& req, httplib::Response& res, bool isHost) {
         const std::string action = req.matches[1];
         const auto body = json::parse(req.body, nullptr, false);
         if (action == "clear") {
@@ -224,7 +461,7 @@ struct Server::Impl {
                                                  : player.move(key, field<std::size_t>(body, "to").value_or(0));
             if (!ok) return fail(res, 409, "The queue has changed. Try again.");
         }
-        sendState(req, res);
+        sendState(isHost, res);
     }
 
     void sendQueue(httplib::Response& res) const {
@@ -256,9 +493,7 @@ struct Server::Impl {
         }));
     }
 
-    // Which folders are searched for music is the host's business alone.
     void changeFolders(const httplib::Request& req, httplib::Response& res) {
-        if (!isHost(req)) return fail(res, 403, "Only the host computer can change music folders");
         const std::string action = req.matches[1];
         if (action != "scan") {
             const auto path = field<std::string>(json::parse(req.body, nullptr, false), "path").value_or("");
@@ -275,7 +510,7 @@ struct Server::Impl {
         sendFolders(res);
     }
 
-    void libraryRoutes() {
+    void libraryRoutes(httplib::Server& http) {
         http.Get("/api/albums", [this](const auto&, auto& res) {
             send(res, catalog.read([](const Library& l) { return toJson(l.albums()); }));
         });
@@ -331,15 +566,39 @@ struct Server::Impl {
             res.set_header("Cache-Control", "no-store");
             res.set_file_content(track->path, mimeType(fromUtf8(track->path)));
         });
-        http.Get("/api/library", [this](const auto& req, auto& res) {
-            if (!isHost(req)) return fail(res, 403, "Only the host computer can manage the library");
-            sendFolders(res);
-        });
-        http.Post("/api/library/(add|remove|scan)",
-                  [this](const auto& req, auto& res) { changeFolders(req, res); });
     }
 
-    void routes() {
+    // Music folders and sharing are the host's business alone, so these exist only on
+    // the port that other devices cannot reach.
+    void hostRoutes(httplib::Server& http) {
+        http.Get("/api/library", [this](const auto&, auto& res) { sendFolders(res); });
+        http.Post("/api/library/(add|remove|scan)",
+                  [this](const auto& req, auto& res) { changeFolders(req, res); });
+        http.Post("/api/sharing/(on|off)", [this](const auto& req, auto& res) {
+            setSharing(req.matches[1] == "on");
+            sendState(true, res);
+        });
+        http.Post("/api/sharing/remove", [this](const auto& req, auto& res) {
+            access.remove(field<std::string>(json::parse(req.body, nullptr, false), "id").value_or(""));
+            sendState(true, res);
+        });
+        http.Get("/api/sharing/qr", [this](const auto&, auto& res) {
+            const auto link = pairingLink();
+            if (link.empty()) return fail(res, 404, "Sharing is off");
+            res.set_header("Cache-Control", "no-store");
+            res.set_content(qrPicture(link), "image/svg+xml");
+        });
+        http.Get("/api/hosts", [this](const auto&, auto& res) {
+            json list = json::array();
+            for (const auto& h : findHosts(std::chrono::milliseconds(1500)))
+                if (h.id != instanceId) list.push_back({{"name", h.name}, {"url", h.url}});
+            send(res, list);
+        });
+    }
+
+    void routes(Listener& listener) {
+        auto& http = listener.http;
+        const bool isHost = !listener.shared;
         http.set_payload_max_length(2 * 1024 * 1024);
         http.set_default_headers({
             {"X-Content-Type-Options", "nosniff"},
@@ -351,40 +610,43 @@ struct Server::Impl {
         http.set_exception_handler([](const auto&, auto& res, std::exception_ptr) {
             fail(res, 500, "The library could not be read");
         });
-        http.set_pre_routing_handler([this](const auto& req, auto& res) {
+        http.set_pre_routing_handler([this, isHost](const auto& req, auto& res) {
             using Result = httplib::Server::HandlerResponse;
             const auto host = req.get_header_value("Host");
-            if (!isAllowedHost(host, options.share) ||
+            if (!isAllowedHost(host, !isHost) ||
                 !isSameOrigin(req.get_header_value("Origin"), host)) {
                 fail(res, 403, "Request refused");
                 return Result::Handled;
             }
-            if (req.path.starts_with("/api/") && req.path != "/api/pair" && !isAllowed(req)) {
+            if (req.path.starts_with("/api/") && req.path != "/api/pair" && !isHost &&
+                !access.isPaired(tokenOf(req))) {
                 fail(res, 401, "This device is not paired");
                 return Result::Handled;
             }
             return Result::Unhandled;
         });
 
-        http.Post("/api/pair", [this](const auto& req, auto& res) {
-            const auto body = json::parse(req.body, nullptr, false);
-            if (!body.is_object() || !body.contains("code") || !body["code"].is_string())
-                return fail(res, 400, "A code is required");
-            const auto token = access.pair(body["code"].template get<std::string>());
-            if (!token)
-                return fail(res, 403, "Wrong code. After five tries, wait one minute.");
-            res.set_header("Set-Cookie", std::string(kCookie) + "=" + *token +
-                                             "; Path=/; HttpOnly; SameSite=Strict");
-            res.status = 204;
+        if (!isHost)
+            http.Post("/api/pair", [this](const auto& req, auto& res) {
+                const auto code = field<std::string>(json::parse(req.body, nullptr, false), "code");
+                if (!code) return fail(res, 400, "A code is required");
+                const auto token = access.pair(*code, deviceName(req.get_header_value("User-Agent")));
+                if (!token) return fail(res, 403, "Wrong code. After five tries, wait one minute.");
+                setToken(res, *token);
+                res.status = 204;
+            });
+        http.Get("/api/state", [this, isHost](const auto& req, auto& res) {
+            if (!isHost) setToken(res, tokenOf(req));
+            sendState(isHost, res);
         });
-        http.Get("/api/state",
-                 [this](const auto& req, auto& res) { sendState(req, res); });
+        http.Get("/api/events", [this, isHost](const auto& req, auto& res) { sendEvents(req, res, isHost); });
         http.Post("/api/player/(play|pause|next|previous|seek|volume|shuffle|repeat)",
-                  [this](const auto& req, auto& res) { control(req, res); });
+                  [this, isHost](const auto& req, auto& res) { control(req, res, isHost); });
         http.Get("/api/queue", [this](const auto&, auto& res) { sendQueue(res); });
         http.Post("/api/queue/(play|add|remove|move|jump|clear)",
-                  [this](const auto& req, auto& res) { changeQueue(req, res); });
-        libraryRoutes();
+                  [this, isHost](const auto& req, auto& res) { changeQueue(req, res, isHost); });
+        libraryRoutes(http);
+        if (isHost) hostRoutes(http);
 
         for (const auto& asset : webAssets()) {
             const std::string path = asset.path;
@@ -399,33 +661,35 @@ struct Server::Impl {
 };
 
 Server::Server(Player& player, Catalog& catalog, ServerOptions options)
-    : impl_(new Impl{player, catalog, options, {}, {}, {}, 0}) {
-    impl_->routes();
-}
+    : impl_(new Impl(player, catalog, std::move(options))) {}
 
 Server::~Server() { stop(); }
 
 bool Server::start() {
-    const char* address = impl_->options.share ? "0.0.0.0" : "127.0.0.1";
-    if (impl_->options.port == 0) {
-        impl_->port = impl_->http.bind_to_any_port(address);
-        if (impl_->port <= 0) return false;
-    } else {
-        if (!impl_->http.bind_to_port(address, impl_->options.port)) return false;
-        impl_->port = impl_->options.port;
-    }
-    impl_->thread = std::thread([this] { impl_->http.listen_after_bind(); });
-    impl_->http.wait_until_ready();
+    if (!impl_->listen(impl_->local, "127.0.0.1", impl_->options.port)) return false;
+    // If this fails, the interface shows why. The player itself still works.
+    if (impl_->options.share || impl_->remembered) impl_->startSharing();
     return true;
 }
 
 void Server::stop() {
-    impl_->http.stop();
-    if (impl_->thread.joinable()) impl_->thread.join();
+    {
+        std::scoped_lock lock(impl_->eventMutex);
+        impl_->stopping = true;
+    }
+    impl_->eventWake.notify_all();
+    // First the host's own port, so nothing can turn sharing on again.
+    impl_->local.http.stop();
+    if (impl_->local.thread.joinable()) impl_->local.thread.join();
+    impl_->stopSharing();
 }
 
-int Server::port() const { return impl_->port; }
-const std::string& Server::pairingCode() const { return impl_->access.code(); }
-std::string Server::shareUrl() const { return impl_->shareUrl(); }
+int Server::port() const { return impl_->local.port; }
+int Server::sharePort() const { return impl_->sharePort(); }
+std::string Server::pairingCode() const { return impl_->access.code(); }
+std::string Server::shareUrl() const {
+    const auto urls = impl_->shareUrls();
+    return urls.empty() ? "" : urls[0];
+}
 
 }  // namespace lazy

@@ -2,18 +2,24 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <thread>
 
 #include "audio/player.h"
 #include "app/session.h"
+#include "core/files.h"
 #include "core/text.h"
 #include "server/access.h"
 #include "server/catalog.h"
+#include "server/discovery.h"
 #include "server/server.h"
 
 using namespace lazy;
@@ -41,15 +47,29 @@ struct Fixture {
     Server server;
     httplib::Client client;
 
-    explicit Fixture(bool trusted)
-        : server(player, catalog, {.port = 0, .share = false, .trustThisComputer = trusted}),
-          client("127.0.0.1", start()) {}
+    // "client" is the host's own window, or another device.
+    explicit Fixture(bool isHost)
+        : server(player, catalog, options(!isHost)), client("127.0.0.1", start(isHost)) {}
 
-    int start() {
+    ServerOptions options(bool share) const {
+        return {.port = 0, .share = share, .sharingFile = folder.path / "sharing.json",
+                .shareAddress = "127.0.0.1", .announce = false};
+    }
+    int start(bool isHost) {
         REQUIRE(server.start());
-        return server.port();
+        return isHost ? server.port() : server.sharePort();
     }
     std::string host() const { return "127.0.0.1:" + std::to_string(server.port()); }
+    // Pairs a new device, and returns what it sends with every request.
+    httplib::Headers pair(const char* agent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)") {
+        httplib::Client device("127.0.0.1", server.sharePort());
+        const auto paired = device.Post("/api/pair", httplib::Headers{{"User-Agent", agent}},
+                                        json{{"code", server.pairingCode()}}.dump(), "application/json");
+        REQUIRE(paired);
+        REQUIRE(paired->status == 204);
+        const auto cookie = paired->get_header_value("Set-Cookie");
+        return {{"Cookie", cookie.substr(0, cookie.find(';'))}};
+    }
     std::string open(const fs::path& file = kTrack) { return std::to_string(catalog.openFile(file).value()); }
 
     json get(const std::string& path) {
@@ -94,7 +114,7 @@ TEST_CASE("the host gets the page, the state and the controls") {
     auto state = f.get("/api/state");
     CHECK(state["isHost"] == true);
     CHECK(state["player"]["track"].is_null());
-    CHECK_FALSE(state.contains("sharing"));
+    CHECK(state["sharing"]["on"] == false);
     CHECK(f.post("/api/player/play") == 409);
 
     REQUIRE(f.post("/api/queue/play", {{"tracks", {std::stoll(f.open())}}}) == 200);
@@ -230,15 +250,159 @@ TEST_CASE("the queue survives a restart, even if tracks have gone") {
         CHECK_NOTHROW(restoreSession(junk, fewer, f.catalog, true));
 }
 
-TEST_CASE("only the host can see or change music folders") {
+TEST_CASE("only the host can see or change music folders and sharing") {
     Fixture f(false);
-    const auto paired = f.client.Post("/api/pair", json{{"code", f.server.pairingCode()}}.dump(), "application/json");
-    const auto cookie = paired->get_header_value("Set-Cookie");
-    const httplib::Headers headers{{"Cookie", cookie.substr(0, cookie.find(';'))}};
+    const auto headers = f.pair();
     CHECK(f.client.Get("/api/albums", headers)->status == 200);
-    CHECK(f.client.Get("/api/library", headers)->status == 403);
-    for (const char* action : {"add", "remove", "scan"})
-        CHECK(f.client.Post("/api/library/" + std::string(action), headers, R"({"path":"/"})", "application/json")->status == 403);
+    for (const char* path : {"/api/library", "/api/sharing/qr", "/api/hosts"})
+        CHECK(f.client.Get(path, headers)->status == 404);
+    for (const char* path : {"library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove"})
+        CHECK(f.client.Post("/api/" + std::string(path), headers, R"({"path":"/"})", "application/json")->status == 404);
+}
+
+TEST_CASE("sharing can be turned on and off, and is remembered") {
+    Fixture f(true);
+    CHECK(f.server.sharePort() == 0);
+    CHECK(f.client.Get("/api/sharing/qr")->status == 404);
+    REQUIRE(f.post("/api/sharing/on") == 200);
+    const int port = f.server.sharePort();
+    REQUIRE(port > 0);
+    CHECK(port != f.server.port());
+    CHECK(f.get("/api/state")["sharing"]["on"] == true);
+    CHECK(f.post("/api/sharing/on") == 200);  // already on
+    CHECK(f.server.sharePort() == port);
+
+    const auto device = f.pair();
+    httplib::Client phone("127.0.0.1", port);
+    CHECK(phone.Get("/api/state", device)->status == 200);
+
+    {  // the next run
+        Server later(f.player, f.catalog, f.options(false));
+        REQUIRE(later.start());
+        REQUIRE(later.sharePort() > 0);
+        httplib::Client again("127.0.0.1", later.sharePort());
+        CHECK(again.Get("/api/state", device)->status == 200);
+        CHECK(again.Get("/api/state")->status == 401);
+    }
+
+    REQUIRE(f.post("/api/sharing/off") == 200);
+    CHECK(f.server.sharePort() == 0);
+    CHECK_FALSE(httplib::Client("127.0.0.1", port).Get("/"));
+    CHECK(f.client.Get("/api/state")->status == 200);
+    Server later(f.player, f.catalog, f.options(false));
+    REQUIRE(later.start());
+    CHECK(later.sharePort() == 0);
+
+    REQUIRE(f.post("/api/sharing/on") == 200);  // devices do not have to pair again
+    CHECK(httplib::Client("127.0.0.1", f.server.sharePort()).Get("/api/state", device)->status == 200);
+}
+
+TEST_CASE("a removed device is refused, and its old code no longer works") {
+    Fixture f(true);
+    REQUIRE(f.post("/api/sharing/on") == 200);
+    const auto code = f.server.pairingCode();
+    const auto phone = f.pair(), laptop = f.pair("Mozilla/5.0 (Windows NT 10.0) Firefox/130.0");
+    const auto devices = f.get("/api/state")["sharing"]["devices"];
+    REQUIRE(devices.size() == 2);
+    CHECK(devices[0]["name"] == "iPhone");
+    CHECK(devices[1]["name"] == "Windows PC (Firefox)");
+    CHECK_FALSE(devices[0].contains("token"));
+
+    REQUIRE(f.post("/api/sharing/remove", {{"id", devices[0]["id"]}}) == 200);
+    httplib::Client other("127.0.0.1", f.server.sharePort());
+    CHECK(other.Get("/api/state", phone)->status == 401);
+    CHECK(other.Get("/api/state", laptop)->status == 200);
+    CHECK(f.server.pairingCode() != code);
+    CHECK(other.Post("/api/pair", json{{"code", code}}.dump(), "application/json")->status == 403);
+}
+
+TEST_CASE("two devices can stream different songs at once") {
+    Fixture f(false);
+    const auto a = f.open(), b = f.open(fs::path(TEST_DATA_DIR) / "short.mp3");
+    const auto phone = f.pair(), laptop = f.pair();
+    std::string first, second;
+    const auto stream = [&](const std::string& id, const httplib::Headers& who, std::string& out) {
+        httplib::Client client("127.0.0.1", f.server.sharePort());
+        if (auto r = client.Get("/api/tracks/" + id + "/stream", who)) out = r->body;
+    };
+    std::thread one([&] { stream(a, phone, first); });
+    stream(b, laptop, second);
+    one.join();
+    CHECK(first == contents(kTrack));
+    CHECK(second == contents(fs::path(TEST_DATA_DIR) / "short.mp3"));
+}
+
+namespace {
+// Listens to live updates, as an open page does.
+struct Listener {
+    httplib::Client client;
+    std::mutex mutex;
+    std::vector<json> states;
+    std::atomic<bool> leave = false, ended = false;
+    std::thread thread;
+    Listener(int port, httplib::Headers headers) : client("127.0.0.1", port) {
+        thread = std::thread([this, headers = std::move(headers)] {
+            std::string text;
+            client.Get("/api/events", headers, [&](const char* data, std::size_t size) {
+                text.append(data, size);
+                for (auto end = text.find("\n\n"); end != std::string::npos; end = text.find("\n\n")) {
+                    std::scoped_lock lock(mutex);
+                    states.push_back(json::parse(text.substr(6, end - 6)));
+                    text.erase(0, end + 2);
+                }
+                return !leave;
+            });
+            ended = true;
+        });
+    }
+    ~Listener() {
+        leave = true;
+        client.stop();
+        thread.join();
+    }
+    template <typename Check>
+    bool sees(const Check& check) {
+        for (int i = 0; i < 300; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(10))) {
+            std::scoped_lock lock(mutex);
+            for (const auto& s : states)
+                if (check(s)) return true;
+        }
+        return false;
+    }
+    bool ends() const {
+        for (int i = 0; i < 300 && !ended; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return ended;
+    }
+};
+}  // namespace
+
+TEST_CASE("open pages hear about changes at once") {
+    Fixture f(true);
+    REQUIRE(f.post("/api/sharing/on") == 200);
+    CHECK(httplib::Client("127.0.0.1", f.server.sharePort()).Get("/api/events")->status == 401);
+    const auto device = f.pair();
+    Listener host(f.server.port(), {}), phone(f.server.sharePort(), device);
+    REQUIRE(phone.sees([](const json& s) { return s["isHost"] == false && !s.contains("sharing"); }));
+    REQUIRE(host.sees([](const json& s) { return s["sharing"]["devices"].size() == 1; }));
+
+    REQUIRE(f.post("/api/player/volume", {{"value", 0.25}}) == 200);
+    CHECK(phone.sees([](const json& s) { return s["player"]["volume"] == 0.25; }));
+    CHECK(host.sees([](const json& s) { return s["player"]["volume"] == 0.25; }));
+    f.player.setQueue(queueItems(f.catalog.tracks({std::stoll(f.open())})), 0, false);
+    REQUIRE(f.post("/api/player/seek", {{"value", 3}}) == 200);
+    CHECK(phone.sees([](const json& s) { return s["player"]["position"].get<double>() > 2.9; }));
+    {
+        std::scoped_lock lock(phone.mutex);
+        for (std::size_t i = 1; i < phone.states.size(); ++i)
+            CHECK(phone.states[i]["number"].get<std::int64_t>() > phone.states[i - 1]["number"].get<std::int64_t>());
+        CHECK(phone.states.size() < 10);  // nothing is sent while nothing changes
+    }
+
+    f.post("/api/sharing/remove", {{"id", f.get("/api/state")["sharing"]["devices"][0]["id"]}});
+    CHECK(phone.ends());
+    CHECK_FALSE(host.ended);
+    f.server.stop();
+    CHECK(host.ends());
 }
 
 TEST_CASE("bad folders are refused") {
@@ -266,6 +430,7 @@ TEST_CASE("an unpaired device is refused until it gives the code") {
     const auto cookie = paired->get_header_value("Set-Cookie");
     CHECK(cookie.find("HttpOnly") != std::string::npos);
     CHECK(cookie.find("SameSite=Strict") != std::string::npos);
+    CHECK(cookie.find("Max-Age=") != std::string::npos);
 
     auto state = f.client.Get("/api/state", httplib::Headers{{"Cookie", cookie.substr(0, cookie.find(';'))}});
     REQUIRE(state->status == 200);
@@ -281,6 +446,49 @@ TEST_CASE("other websites cannot control the player") {
     CHECK_FALSE(f.player.state().playing);
     CHECK(f.client.Post("/api/player/play", httplib::Headers{{"Origin", "http://" + f.host()}})->status == 200);
 }
+
+TEST_CASE("a second copy cannot take the same port") {
+    Fixture f(true);
+    auto options = f.options(false);
+    options.port = f.server.port();
+    Server second(f.player, f.catalog, options);
+    CHECK_FALSE(second.start());
+}
+
+TEST_CASE("a damaged sharing file leaves sharing off") {
+    for (const char* text : {"", "{", "[]", R"({"on":true})", R"({"on":true,"devices":[{"id":1}]})"}) {
+        Fixture f(true);
+        writeFile(f.folder.path / "sharing.json", text);
+        Server server(f.player, f.catalog, f.options(false));
+        REQUIRE(server.start());
+        CHECK(server.sharePort() == 0);
+    }
+}
+
+TEST_CASE("devices get names people recognise") {
+    CHECK(deviceName("Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36") == "Android phone");
+    CHECK(deviceName("Mozilla/5.0 (Windows NT 10.0; Win64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36 Edg/130.0") == "Windows PC (Edge)");
+    CHECK(deviceName("Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/130.0") == "Linux PC (Firefox)");
+    CHECK(deviceName("curl/8.0") == "Other device");
+}
+
+#ifdef _WIN32  // other systems do not all allow multicast on the loopback network
+TEST_CASE("copies of the program find each other") {
+    const std::vector<std::string> here{"127.0.0.1"};
+    std::vector<FoundHost> found;
+    {
+        const Announcer announcer("Living.Room", "abc123", 7781, here);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        found = findHosts(std::chrono::milliseconds(800), here);
+    }
+    const auto it = std::ranges::find(found, "abc123", &FoundHost::id);
+    REQUIRE(it != found.end());
+    CHECK(it->name == "Living-Room");
+    CHECK(it->url == "http://127.0.0.1:7781");
+    found = findHosts(std::chrono::milliseconds(300), here);
+    CHECK(std::ranges::find(found, "abc123", &FoundHost::id) == found.end());
+}
+#endif
 
 TEST_CASE("host and origin rules") {
     CHECK(isAllowedHost("localhost:7780", false));
@@ -298,9 +506,9 @@ TEST_CASE("host and origin rules") {
 TEST_CASE("pairing blocks repeated guesses, then recovers") {
     Access access;
     const auto now = Access::Clock::now();
-    for (int i = 0; i < 5; ++i) CHECK_FALSE(access.pair("WRONG", now));
-    CHECK_FALSE(access.pair(access.code(), now + std::chrono::seconds(59)));
-    const auto token = access.pair(access.code(), now + std::chrono::seconds(61));
+    for (int i = 0; i < 5; ++i) CHECK_FALSE(access.pair("WRONG", "", now));
+    CHECK_FALSE(access.pair(access.code(), "", now + std::chrono::seconds(59)));
+    const auto token = access.pair(access.code(), "", now + std::chrono::seconds(61));
     REQUIRE(token);
     CHECK(token->size() == 64);
     CHECK(access.isPaired(*token));

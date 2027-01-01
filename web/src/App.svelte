@@ -6,10 +6,13 @@
   import { session } from './session.svelte';
   import About from './views/About.svelte';
   import Browse from './views/Browse.svelte';
+  import Devices from './views/Devices.svelte';
   import LibraryFolders from './views/LibraryFolders.svelte';
   import Queue from './views/Queue.svelte';
 
   let code = $state('');
+  // Set when another copy of Lazy Player opened this page in its own window.
+  const home = new URLSearchParams(location.search).get('home') ?? '';
   const links = [
     ['albums', 'Albums'],
     ['artists', 'Artists'],
@@ -23,7 +26,7 @@
     event.preventDefault();
     if (!(await session.attempt(() => pair(code)))) return;
     code = '';
-    await session.refresh();
+    await session.connect();
   }
 
   function keydown(event: KeyboardEvent) {
@@ -34,16 +37,29 @@
     void session.toggle();
   }
 
+  // A QR code opens "#/pair/CODE". The code then leaves the address, so it is not bookmarked.
+  async function connect() {
+    const linkCode = router.view === 'pair' ? router.parts[1] : '';
+    if (linkCode) location.replace('#/albums');
+    await session.connect();
+    if (!linkCode || !session.needsPairing) return;
+    if (await session.attempt(() => pair(linkCode))) await session.connect();
+  }
+
   onMount(() => {
-    void session.refresh();
-    const timer = setInterval(() => {
-      if (!document.hidden && !session.needsPairing) void session.refresh();
-    }, 500);
-    return () => clearInterval(timer);
+    const stop = session.follow();
+    return stop;
+  });
+  $effect(() => {
+    if (router.view === 'pair') void connect();
   });
 </script>
 
 <svelte:window onkeydown={keydown} />
+
+{#snippet goHome()}
+  {#if /^\d{2,5}$/.test(home)}<a href={`http://127.0.0.1:${home}/`}>Back to my own music</a>{/if}
+{/snippet}
 
 {#if session.needsPairing}
   <form class="pair" onsubmit={submitCode}>
@@ -52,6 +68,7 @@
     <label for="code">Enter the pairing code shown on the host computer.</label>
     <input id="code" bind:value={code} maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" required />
     <button class="button primary" type="submit">Connect</button>
+    {@render goHome()}
   </form>
 {:else}
   <div class="shell">
@@ -62,6 +79,7 @@
       {/each}
       <a class="narrow" href="#/queue" aria-current={section === 'queue' ? 'page' : undefined}>Queue</a>
       <div class="rest">
+        {@render goHome()}
         {#if session.host?.isHost}
           <a href="#/library" aria-current={section === 'library' ? 'page' : undefined}>
             Music folders{session.host.library.scanning ? ' (scanning)' : ''}
@@ -83,15 +101,7 @@
       {:else if router.view === 'about'}
         <About />
       {:else if router.view === 'share'}
-        <h1>Other devices</h1>
-        {#if session.host?.sharing?.url}
-          <p>On a phone or computer on the same network, open <strong>{session.host.sharing.url}</strong></p>
-          <p>Then enter the pairing code <strong class="code">{session.host.sharing.code}</strong></p>
-        {:else if session.host?.sharing}
-          <p>Sharing is on, but this computer is not connected to a network.</p>
-        {:else}
-          <p>Sharing is off. To use a phone, start Lazy Player with <code>--share</code>.</p>
-        {/if}
+        <Devices />
       {:else}
         <Browse />
       {/if}
@@ -153,10 +163,6 @@
   .error {
     color: var(--error);
     font-weight: 600;
-  }
-  .code {
-    letter-spacing: 0.12em;
-    font-family: ui-monospace, monospace;
   }
   .pair {
     display: grid;
