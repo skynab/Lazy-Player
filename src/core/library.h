@@ -1,0 +1,138 @@
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace lazy {
+
+struct ScanResult {
+    int found = 0;      // music files seen
+    int added = 0;
+    int updated = 0;
+    int unchanged = 0;  // not opened again
+    int missing = 0;    // newly unavailable
+    bool stopped = false;  // ended early on request
+    std::vector<std::string> offlineFolders;
+    std::vector<std::string> unreadableFolders;
+};
+
+struct AlbumSummary {
+    std::int64_t id = 0;
+    std::string title, artist;
+    int year = 0;
+    int tracks = 0;
+    int discs = 1;
+    std::int64_t durationMs = 0;
+    std::string artwork;  // names the cover, for artwork(); "" if there is none
+};
+
+struct ArtistSummary {
+    std::int64_t id = 0;
+    std::string name;
+    int albums = 0;  // albums where this is the album artist
+    int tracks = 0;  // all tracks by this artist
+};
+
+struct GenreSummary {
+    std::int64_t id = 0;
+    std::string name;
+    int albums = 0;
+};
+
+struct TrackSummary {
+    std::int64_t id = 0;
+    std::string title, artist, album, path;
+    int disc = 0, track = 0;
+    std::int64_t durationMs = 0;
+    std::int64_t albumId = 0;  // 0 if it is not on an album
+    std::string artwork;
+    bool available = true;  // the file was there at the last scan, and is not damaged or protected
+};
+
+struct PlaylistSummary {
+    std::int64_t id = 0;
+    std::string name;
+    int tracks = 0;
+    std::int64_t durationMs = 0;
+};
+
+// One place in a playlist. The same track can have several.
+struct PlaylistItem {
+    std::int64_t id = 0;
+    TrackSummary track;
+};
+
+struct LibraryCounts {
+    int tracks = 0, albums = 0, artists = 0, unavailable = 0;
+};
+
+// Files that may need a person to look at them.
+struct AttentionItem {
+    std::string reason;  // "protected", "unreadable", "garbled", "no album", "guessed", "duplicate"
+    std::string path;
+};
+
+// The library database. It holds facts about music files and never changes the files.
+// Use one object from one thread at a time.
+class Library {
+public:
+    explicit Library(const std::filesystem::path& database);
+    ~Library();
+    Library(const Library&) = delete;
+    Library& operator=(const Library&) = delete;
+
+    // Remembers a folder for scanning. Folders inside an already added one are covered by it.
+    // Returns false if the folder does not exist.
+    bool addFolder(const std::filesystem::path& folder);
+    std::vector<std::string> folders() const;
+    // Forgets a folder and its tracks. The files themselves are not touched.
+    void removeFolder(const std::string& folder);
+
+    // Reads new and changed files, then updates albums and covers.
+    // The callback returns false to stop early; the next scan continues from there.
+    using Progress = std::function<bool(int done, int total)>;
+    ScanResult scan(const Progress& progress = {});
+
+    LibraryCounts counts() const;
+    std::vector<AlbumSummary> albums() const;
+    std::optional<AlbumSummary> album(std::int64_t id) const;
+    std::vector<AlbumSummary> artistAlbums(std::int64_t artist) const;
+    std::vector<AlbumSummary> genreAlbums(std::int64_t genre) const;
+    std::vector<ArtistSummary> artists() const;
+    std::vector<GenreSummary> genres() const;
+    std::vector<TrackSummary> albumTracks(std::int64_t album) const;
+    std::vector<TrackSummary> artistTracks(std::int64_t artist) const;
+    std::vector<TrackSummary> tracks(int offset, int limit) const;  // by title
+    // In the order given. Unknown ids are left out.
+    std::vector<TrackSummary> tracksById(const std::vector<std::int64_t>& ids) const;
+    std::vector<TrackSummary> search(const std::string& text, int limit = 50) const;
+    std::string artwork(const std::string& name) const;  // JPEG data, or ""
+    std::vector<AttentionItem> needsAttention() const;
+    std::vector<std::string> trackPaths() const;  // by id
+    std::vector<std::int64_t> trackIds(const std::vector<std::string>& paths) const;  // unknown ones are left out
+
+    // Playlists and favourites remember file paths. They outlast an unplugged drive, and
+    // also a folder that is removed and added again. Tracks not in the library are hidden.
+    std::vector<PlaylistSummary> playlists() const;
+    std::optional<PlaylistSummary> playlist(std::int64_t id) const;
+    std::vector<PlaylistItem> playlistItems(std::int64_t playlist) const;
+    std::int64_t createPlaylist(const std::string& name);
+    bool renamePlaylist(std::int64_t id, const std::string& name);
+    bool deletePlaylist(std::int64_t id);
+    bool addToPlaylist(std::int64_t id, const std::vector<std::int64_t>& tracks);
+    bool removeFromPlaylist(std::int64_t id, std::int64_t item);
+    // Puts the item just before another one, or last if "before" is 0.
+    bool moveInPlaylist(std::int64_t id, std::int64_t item, std::int64_t before);
+    std::vector<TrackSummary> favourites() const;  // newest first
+    bool setFavourite(std::int64_t track, bool on);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace lazy

@@ -1,0 +1,43 @@
+#pragma once
+#include <functional>
+#include <string>
+
+namespace lazy {
+
+// What the system shows beside its own media controls.
+struct NowPlaying {
+    bool loaded = false;
+    bool playing = false;
+    std::string title, artist, album;
+    std::string coverUrl;  // "" if there is none
+    bool operator==(const NowPlaying&) const = default;
+};
+
+// How the keyboard's media keys and the tray icon control the player. Called from any thread.
+struct WindowControls {
+    std::function<NowPlaying()> now;
+    std::function<void()> play, pause, next, previous;
+    std::function<bool()> keepRunning;  // true if closing the window should leave the program in the tray
+    int port = 0;  // tells copies of the program apart
+};
+
+// Call on the main thread before creating a Player, if a window will be shown.
+// On Windows the window needs single-threaded COM. The audio library accepts either
+// mode but picks multi-threaded if it starts first, and the window then cannot open.
+void prepareWindowThread();
+
+// On Windows, hides the console that opens when the program is started from Explorer.
+// A console the program was started from is left alone.
+void hideOwnConsole();
+
+// Shows a message in a dialog where possible, and always on the error output.
+void showError(const std::string& message);
+
+// Brings forward the window of a copy that is already running. Returns false if there is none.
+bool showRunningWindow(int port);
+
+// Shows the interface and returns when the program should end.
+// Throws std::exception if the window cannot be created.
+void runWindow(const std::string& url, WindowControls controls);
+
+}  // namespace lazy

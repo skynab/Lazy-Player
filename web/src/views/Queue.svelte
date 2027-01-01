@@ -1,0 +1,153 @@
+<script lang="ts">
+  import { count, time } from '../format';
+  import Icon from '../parts/Icon.svelte';
+  import { session } from '../session.svelte';
+
+  const queue = $derived(session.queue);
+  const total = $derived(queue.reduce((sum, e) => sum + e.track.duration, 0));
+  const hostSpeakers = $derived(session.host?.isHost ? "This computer's speakers" : "Host computer's speakers");
+</script>
+
+<div class="heading">
+  <h1>Queue</h1>
+  {#if queue.length}
+    <div class="actions">
+      <button class="button" onclick={() => (session.menu = queue.map((e) => e.track))}>Save as playlist</button>
+      <button class="button" onclick={() => session.clear()}>Clear</button>
+    </div>
+  {/if}
+</div>
+
+<fieldset>
+  <legend>Play on</legend>
+  <label>
+    <input
+      type="radio"
+      name="output"
+      checked={session.onHost}
+      disabled={!session.host?.player.available}
+      onchange={() => session.choose('host')}
+    />
+    {hostSpeakers}
+  </label>
+  <label>
+    <input type="radio" name="output" checked={!session.onHost} onchange={() => session.choose('here')} />
+    {session.host?.isHost ? 'This window (streaming test)' : 'This device'}
+  </label>
+</fieldset>
+
+<div class="modes">
+  <button class="button" aria-pressed={session.shuffle} onclick={() => session.toggleShuffle()}>
+    Shuffle: {session.shuffle ? 'on' : 'off'}
+  </button>
+  <button class="button" onclick={() => session.cycleRepeat()}>
+    Repeat: {{ off: 'off', all: 'queue', one: 'track' }[session.repeat]}
+  </button>
+</div>
+
+{#if queue.length}
+  <p class="muted">{count(queue.length, 'track')}, {time(total)}</p>
+  <ol>
+    {#each queue as entry, i (entry.key)}
+      <li class={{ current: entry.key === session.key }}>
+        <button class="row" onclick={() => session.jump(entry.key)}>
+          <span class="title">{entry.track.title}</span>
+          <span class="muted">{entry.track.artist}</span>
+        </button>
+        <button class="small" aria-label={`Move ${entry.track.title} up`} disabled={i === 0} onclick={() => session.move(entry.key, i - 1)}>
+          <Icon name="up" size={20} />
+        </button>
+        <button class="small" aria-label={`Move ${entry.track.title} down`} disabled={i === queue.length - 1} onclick={() => session.move(entry.key, i + 1)}>
+          <Icon name="down" size={20} />
+        </button>
+        <button class="small" aria-label={`Remove ${entry.track.title}`} onclick={() => session.remove(entry.key)}>
+          <Icon name="close" size={18} />
+        </button>
+      </li>
+    {/each}
+  </ol>
+{:else}
+  <p class="muted">The queue is empty. Play an album, or use “Add” beside any song.</p>
+{/if}
+
+<style>
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 24px;
+    border: 0;
+    margin: 0;
+    padding: 0;
+  }
+  legend {
+    padding: 0;
+    font-weight: 600;
+  }
+  fieldset label {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    min-height: 44px;
+  }
+  input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  .modes {
+    display: none;
+    gap: 10px;
+    margin-top: 10px;
+  }
+  ol {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  li {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 57px;
+  }
+  li:hover {
+    background: var(--hover);
+  }
+  .row {
+    flex: 1;
+    min-width: 0;
+    min-height: 56px;
+    padding: 6px 8px;
+    border: 0;
+    background: none;
+    text-align: left;
+  }
+  .row span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .current .title {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  @media (max-width: 720px) {
+    .modes {
+      display: flex;
+    }
+  }
+</style>

@@ -1,0 +1,20 @@
+{
+  "name": "lazy-player",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "builtin-baseline": "e9adee4ffe1961b5fcb1376b7c330f996067612b",
+  "dependencies": [
+    { "name": "cpp-httplib", "default-features": false },
+    "doctest",
+    "efsw",
+    { "name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample"] },
+    "mdns",
+    "miniaudio",
+    "nayuki-qr-code-generator",
+    "nlohmann-json",
+    { "name": "sqlite3", "features": ["fts5"] },
+    "sqlitecpp",
+    "stb",
+    "taglib"
+  ]
+}

@@ -1,0 +1,10 @@
+# vcpkg's own x64-linux triplet, except that FFmpeg is a shared library. Its licence (LGPL)
+# is simplest to follow when people can replace it with their own build.
+set(VCPKG_TARGET_ARCHITECTURE x64)
+set(VCPKG_CRT_LINKAGE dynamic)
+set(VCPKG_LIBRARY_LINKAGE static)
+if(PORT STREQUAL "ffmpeg")
+  set(VCPKG_LIBRARY_LINKAGE dynamic)
+endif()
+set(VCPKG_CMAKE_SYSTEM_NAME Linux)
+set(VCPKG_FIXUP_ELF_RPATH ON)

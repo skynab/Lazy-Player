@@ -1,0 +1,136 @@
+cmake_minimum_required(VERSION 3.25)
+project(LazyPlayer VERSION 0.1.0 LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJC)
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(Threads REQUIRED)
+find_package(httplib CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+find_package(doctest CONFIG REQUIRED)
+find_package(taglib CONFIG REQUIRED)
+find_package(SQLiteCpp CONFIG REQUIRED)
+find_package(unofficial-nayuki-qr-code-generator CONFIG REQUIRED)
+find_package(efsw CONFIG REQUIRED)
+find_package(FFMPEG REQUIRED)
+find_path(MDNS_INCLUDE_DIR mdns.h REQUIRED)
+find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
+find_path(STB_INCLUDE_DIR stb_image.h REQUIRED)
+
+# webview is not in vcpkg, so it is pinned to an exact commit (version 0.12.0).
+include(FetchContent)
+set(FETCHCONTENT_UPDATES_DISCONNECTED ON)  # pinned, so there is nothing to look for
+set(WEBVIEW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(WEBVIEW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WEBVIEW_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
+set(WEBVIEW_BUILD_STATIC_LIBRARY OFF CACHE BOOL "" FORCE)
+set(WEBVIEW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(WEBVIEW_ENABLE_CHECKS OFF CACHE BOOL "" FORCE)
+set(WEBVIEW_ENABLE_PACKAGING OFF CACHE BOOL "" FORCE)
+set(WEBVIEW_INSTALL_DOCS OFF CACHE BOOL "" FORCE)
+set(WEBVIEW_INSTALL_TARGETS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(webview
+  GIT_REPOSITORY https://github.com/webview/webview
+  GIT_TAG 3ab4b5d722438fc8a13e6ca830c5e2372d19a01d)
+FetchContent_MakeAvailable(webview)
+
+if(MSVC)
+  add_compile_options(/W4 /utf-8 /permissive-)
+  add_compile_definitions(NOMINMAX)
+else()
+  add_compile_options(-Wall -Wextra)
+endif()
+
+# --- Web interface: built with npm, then embedded in the executable ----------
+find_program(NPM_EXECUTABLE NAMES npm.cmd npm REQUIRED)
+set(WEB_DIR "${CMAKE_SOURCE_DIR}/web")
+set(WEB_OUT "${CMAKE_BINARY_DIR}/web-dist")
+set(WEB_CPP "${CMAKE_BINARY_DIR}/web_assets.cpp")
+file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS "${WEB_DIR}/src/*")
+
+add_custom_command(
+  OUTPUT "${CMAKE_BINARY_DIR}/npm.stamp"
+  COMMAND "${NPM_EXECUTABLE}" ci --no-audit --no-fund
+  COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/npm.stamp"
+  DEPENDS "${WEB_DIR}/package.json" "${WEB_DIR}/package-lock.json"
+  WORKING_DIRECTORY "${WEB_DIR}" COMMENT "Installing web build tools" VERBATIM)
+add_custom_command(
+  OUTPUT "${WEB_CPP}"
+  COMMAND "${NPM_EXECUTABLE}" run build -- --outDir "${WEB_OUT}" --emptyOutDir
+  COMMAND "${CMAKE_COMMAND}" -DIN_DIR=${WEB_OUT} -DOUT_FILE=${WEB_CPP}
+          -P "${CMAKE_SOURCE_DIR}/cmake/EmbedAssets.cmake"
+  DEPENDS "${CMAKE_BINARY_DIR}/npm.stamp" ${WEB_SOURCES}
+          "${WEB_DIR}/index.html" "${WEB_DIR}/vite.config.ts" "${WEB_DIR}/tsconfig.json"
+          "${CMAKE_SOURCE_DIR}/third_party/dependencies.json"
+          "${CMAKE_SOURCE_DIR}/cmake/EmbedAssets.cmake"
+  WORKING_DIRECTORY "${WEB_DIR}" COMMENT "Building web interface" VERBATIM)
+
+# --- Libraries ----------------------------------------------------------------
+# miniaudio must be compiled as Objective-C on Apple platforms.
+add_library(miniaudio_impl STATIC src/audio/miniaudio_impl.c)
+if(APPLE)
+  set_source_files_properties(src/audio/miniaudio_impl.c PROPERTIES LANGUAGE OBJC)
+  target_link_libraries(miniaudio_impl PUBLIC
+    "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox")
+endif()
+target_include_directories(miniaudio_impl SYSTEM PUBLIC "${MINIAUDIO_INCLUDE_DIR}")
+target_link_libraries(miniaudio_impl PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+if(UNIX AND NOT APPLE)
+  target_link_libraries(miniaudio_impl PUBLIC m)
+endif()
+
+add_library(lazy_audio STATIC src/audio/media.cpp src/audio/player.cpp src/audio/queue.cpp)
+target_include_directories(lazy_audio PUBLIC src)
+target_include_directories(lazy_audio SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
+target_link_libraries(lazy_audio PRIVATE miniaudio_impl ${FFMPEG_LIBRARIES})
+
+add_library(lazy_core STATIC src/core/artwork.cpp src/core/files.cpp src/core/grouping.cpp src/core/guess.cpp
+  src/core/library.cpp src/core/playlist_file.cpp src/core/tags.cpp src/core/text.cpp)
+target_include_directories(lazy_core PUBLIC src)
+target_include_directories(lazy_core SYSTEM PRIVATE "${STB_INCLUDE_DIR}")
+target_link_libraries(lazy_core PUBLIC Threads::Threads PRIVATE TagLib::tag SQLiteCpp)
+
+add_library(lazy_server STATIC src/server/access.cpp src/server/catalog.cpp src/server/converted.cpp
+  src/server/discovery.cpp src/server/network.cpp src/server/server.cpp src/server/watcher.cpp "${WEB_CPP}")
+target_link_libraries(lazy_server PUBLIC lazy_audio lazy_core
+  PRIVATE httplib::httplib nlohmann_json::nlohmann_json
+  $<IF:$<TARGET_EXISTS:efsw::efsw-static>,efsw::efsw-static,efsw::efsw>
+  unofficial::nayuki-qr-code-generator::nayuki-qr-code-generator)
+target_include_directories(lazy_server SYSTEM PRIVATE "${MDNS_INCLUDE_DIR}")
+if(WIN32)
+  target_link_libraries(lazy_server PRIVATE ws2_32 iphlpapi)
+endif()
+
+add_executable(lazyplayer src/app/main.cpp src/app/awake.cpp src/app/scan_command.cpp src/app/session.cpp src/desktop/window.cpp)
+target_compile_definitions(lazyplayer PRIVATE LAZY_VERSION="${PROJECT_VERSION}")
+target_link_libraries(lazyplayer PRIVATE lazy_core lazy_server webview::core
+  nlohmann_json::nlohmann_json)
+
+if(WIN32)
+  target_sources(lazyplayer PRIVATE src/desktop/system_windows.cpp src/desktop/resources/app.rc)
+  target_link_libraries(lazyplayer PRIVATE comctl32 shell32 runtimeobject)
+elseif(APPLE)
+  target_link_libraries(lazyplayer PRIVATE "-framework IOKit" "-framework CoreFoundation")
+endif()
+
+# --- Tests ----------------------------------------------------------------------
+enable_testing()
+add_executable(lazy_tests tests/main.cpp tests/library_test.cpp tests/organise_test.cpp
+  tests/player_test.cpp tests/queue_test.cpp tests/server_test.cpp src/app/session.cpp)
+target_compile_definitions(lazy_tests PRIVATE TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data")
+target_link_libraries(lazy_tests PRIVATE lazy_core lazy_server miniaudio_impl SQLiteCpp TagLib::tag doctest::doctest httplib::httplib
+  nlohmann_json::nlohmann_json)
+# Separate processes, so "ctest -j" can run them at the same time.
+add_test(NAME library COMMAND lazy_tests --source-file=*library_test.cpp)
+add_test(NAME organise COMMAND lazy_tests --source-file=*organise_test.cpp)
+add_test(NAME player COMMAND lazy_tests --source-file=*player_test.cpp)
+add_test(NAME queue COMMAND lazy_tests --source-file=*queue_test.cpp)
+# The server tests mostly wait, so they are split by name. Every test is in exactly one part.
+set(NETWORK_TESTS "*shar*,*device*,*hear*,*copies*,*copy*")
+add_test(NAME server COMMAND lazy_tests --source-file=*server_test.cpp "--test-case-exclude=${NETWORK_TESTS},*noticed*")
+add_test(NAME watching COMMAND lazy_tests --source-file=*server_test.cpp "--test-case=*noticed*")
+add_test(NAME sharing COMMAND lazy_tests --source-file=*server_test.cpp "--test-case=${NETWORK_TESTS}")

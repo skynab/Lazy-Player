@@ -1,0 +1,33 @@
+{
+  "dependencies": [
+    {"name": "cpp-httplib", "version": "0.73.0", "licence": "MIT", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/yhirose/cpp-httplib", "purpose": "Web server for the interface and streaming"},
+    {"name": "miniaudio", "version": "0.11.26", "licence": "Unlicense OR MIT-0", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/mackron/miniaudio", "purpose": "Audio output and MP3, FLAC and WAV decoding"},
+    {"name": "ffmpeg", "version": "9.1", "licence": "LGPL-2.1-or-later", "kind": "shipped", "linking": "shared", "source": "vcpkg", "url": "https://ffmpeg.org/", "purpose": "Decodes M4A, Ogg, Opus, WMA and AIFF, and makes FLAC copies for browsers; audio parts only, without GPL code, as separate library files that can be replaced"},
+    {"name": "efsw", "version": "1.7.5", "licence": "MIT AND Zlib", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/SpartanJ/efsw", "purpose": "Notices new and changed files in the music folders"},
+    {"name": "nlohmann-json", "version": "3.12.0", "licence": "MIT", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/nlohmann/json", "purpose": "JSON"},
+    {"name": "taglib", "version": "2.3.1", "licence": "LGPL-2.1-only OR MPL-1.1", "kind": "shipped", "source": "vcpkg", "url": "https://taglib.org/", "purpose": "Reads tags and cover art; used under the MPL"},
+    {"name": "sqlite3", "version": "3.55.0", "licence": "blessing", "kind": "shipped", "source": "vcpkg", "url": "https://sqlite.org/", "purpose": "Library database; public domain"},
+    {"name": "sqlitecpp", "version": "3.3.3", "licence": "MIT", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/SRombauts/SQLiteCpp", "purpose": "C++ interface for SQLite"},
+    {"name": "stb", "version": "2026-08-02", "licence": "MIT OR Unlicense", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/nothings/stb", "purpose": "Cover image resizing"},
+    {"name": "zlib", "version": "1.4", "licence": "Zlib", "kind": "shipped", "source": "vcpkg", "url": "https://www.zlib.net/", "purpose": "Used by TagLib"},
+    {"name": "utfcpp", "version": "5.0.2", "licence": "BSL-1.0", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/nemtrif/utfcpp", "purpose": "Used by TagLib"},
+    {"name": "mdns", "version": "1.4.3", "licence": "Unlicense", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/mjansson/mdns", "purpose": "Finds other copies of Lazy Player on the home network; public domain"},
+    {"name": "nayuki-qr-code-generator", "version": "1.8.0", "licence": "MIT", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/nayuki/QR-Code-generator", "purpose": "QR code for connecting a phone"},
+    {"name": "webview", "version": "0.12.0", "licence": "MIT", "kind": "shipped", "source": "cmake", "url": "https://github.com/webview/webview", "purpose": "Desktop window"},
+    {"name": "svelte", "version": "5.64.0", "licence": "MIT", "kind": "shipped", "source": "npm", "url": "https://github.com/sveltejs/svelte", "purpose": "Web interface"},
+    {"name": "esm-env", "version": "1.2.2", "licence": "MIT", "kind": "shipped", "source": "npm", "url": "https://github.com/benmccann/esm-env", "purpose": "Used by Svelte"},
+    {"name": "webview2-sdk", "version": "1.0.1150.38", "licence": "BSD-3-Clause", "kind": "shipped", "source": "cmake", "url": "https://www.nuget.org/packages/Microsoft.Web.WebView2", "purpose": "Connects the Windows version to WebView2"},
+    {"name": "WebView2 Runtime", "version": "system version", "licence": "Microsoft software licence", "kind": "system", "source": "system", "url": "https://developer.microsoft.com/microsoft-edge/webview2/", "purpose": "Shows the interface on Windows"},
+    {"name": "WebKit", "version": "system version", "licence": "LGPL-2.1-or-later and BSD-2-Clause", "kind": "system", "source": "system", "url": "https://webkit.org/", "purpose": "Shows the interface on macOS and, as WebKitGTK, on Linux"},
+    {"name": "GTK", "version": "system version", "licence": "LGPL-2.1-or-later", "kind": "system", "source": "system", "url": "https://www.gtk.org/", "purpose": "Desktop window on Linux"},
+    {"name": "Windows SDK", "version": "system version", "licence": "Microsoft software licence", "kind": "system", "source": "system", "url": "https://developer.microsoft.com/windows/downloads/windows-sdk/", "purpose": "Media keys and tray icon on Windows"},
+    {"name": "vcpkg", "version": "e9adee4f", "licence": "MIT", "kind": "build", "source": "git", "url": "https://github.com/microsoft/vcpkg", "purpose": "Fetches and builds the C++ libraries; its FFmpeg recipe is copied, with one change, in vcpkg/ports"},
+    {"name": "pkgconf", "version": "3.0.12", "licence": "ISC", "kind": "build", "source": "vcpkg", "url": "https://github.com/pkgconf/pkgconf", "purpose": "Used to build FFmpeg"},
+    {"name": "ffmpeg-bin2c", "version": "9.1", "licence": "MIT", "kind": "build", "source": "vcpkg", "url": "https://ffmpeg.org/", "purpose": "Used to build FFmpeg"},
+    {"name": "doctest", "version": "2.5.3", "licence": "MIT", "kind": "build", "source": "vcpkg", "url": "https://github.com/doctest/doctest", "purpose": "C++ tests"},
+    {"name": "vite", "version": "8.4.6", "licence": "MIT", "kind": "build", "source": "npm", "url": "https://github.com/vitejs/vite", "purpose": "Builds the web interface"},
+    {"name": "@sveltejs/vite-plugin-svelte", "version": "7.4.0", "licence": "MIT", "kind": "build", "source": "npm", "url": "https://github.com/sveltejs/vite-plugin-svelte", "purpose": "Svelte support for Vite"},
+    {"name": "svelte-check", "version": "4.8.2", "licence": "MIT", "kind": "build", "source": "npm", "url": "https://github.com/sveltejs/language-tools", "purpose": "Checks the interface code"},
+    {"name": "typescript", "version": "6.0.3", "licence": "Apache-2.0", "kind": "build", "source": "npm", "url": "https://github.com/microsoft/TypeScript", "purpose": "Checks the interface code"}
+  ]
+}
