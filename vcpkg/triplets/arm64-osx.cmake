@@ -1,0 +1,10 @@
+# vcpkg's own arm64-osx triplet, except that FFmpeg is a shared library. Its licence (LGPL)
+# is simplest to follow when people can replace it with their own build.
+set(VCPKG_TARGET_ARCHITECTURE arm64)
+set(VCPKG_CRT_LINKAGE dynamic)
+set(VCPKG_LIBRARY_LINKAGE static)
+if(PORT STREQUAL "ffmpeg")
+  set(VCPKG_LIBRARY_LINKAGE dynamic)
+endif()
+set(VCPKG_CMAKE_SYSTEM_NAME Darwin)
+set(VCPKG_OSX_ARCHITECTURES arm64)

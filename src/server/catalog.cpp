@@ -17,9 +17,10 @@ std::filesystem::path prepare(const std::filesystem::path& folder) {
 }  // namespace
 
 Catalog::Catalog(const std::filesystem::path& dataFolder)
-    : database_(prepare(dataFolder)), library_(database_) {}
+    : database_(prepare(dataFolder)), library_(database_), watcher_([this] { startScan(); }) {}
 
 Catalog::~Catalog() {
+    watcher_.stop();  // it may be about to start a scan
     stopping_ = true;
     if (scanner_.joinable()) scanner_.join();
 }
@@ -67,7 +68,9 @@ bool Catalog::removeFolder(const std::string& folder) {
     if (status_.running) return false;
     std::scoped_lock lock(mutex_);
     library_.removeFolder(folder);
+    watcher_.watch(library_.folders());
     ++status_.version;
+    ++status_.lists;
     return true;
 }
 
@@ -98,9 +101,12 @@ void Catalog::scanLoop() {
         } catch (const std::exception& e) {
             problem = std::string("The scan stopped: ") + e.what();
         }
+        // Every time, because a drive may have been plugged in since the last one.
+        watcher_.watch(read([](const Library& l) { return l.folders(); }));
         std::scoped_lock lock(scanMutex_);
         status_.problem = problem;
         ++status_.version;
+        ++status_.lists;
         status_.done = status_.total = 0;
         if (!scanAgain_ || stopping_) {
             status_.running = false;

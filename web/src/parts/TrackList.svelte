@@ -2,6 +2,7 @@
   import type { Track } from '../api';
   import { time } from '../format';
   import { session } from '../session.svelte';
+  import Icon from './Icon.svelte';
 
   // "album" shows track numbers; "mixed" shows the album of each track instead.
   let { tracks, kind, albumArtist = '' }: { tracks: Track[]; kind: 'album' | 'mixed'; albumArtist?: string } =
@@ -20,7 +21,7 @@
         <span class="name">
           <span class="title">{track.title}</span>
           {#if !track.playable}
-            <span class="sub">Cannot be played yet</span>
+            <span class="sub">Not available, damaged or protected</span>
           {:else if kind === 'mixed'}
             <span class="sub">{track.artist}{track.album ? `, ${track.album}` : ''}</span>
           {:else if track.artist !== albumArtist}
@@ -30,11 +31,22 @@
         <span class="time">{time(track.duration)}</span>
       </button>
       {#if track.playable}
-        <button class="small" onclick={() => session.add([track], true)} aria-label={`Play ${track.title} next`}>
+        {#if track.id > 0}
+          <button
+            class={['small wide', session.isFavourite(track) && 'loved']}
+            aria-pressed={session.isFavourite(track)}
+            aria-label={`Favourite: ${track.title}`}
+            onclick={() => session.setFavourite(track, !session.isFavourite(track))}><Icon name={session.isFavourite(track) ? 'loved' : 'heart'} size={19} /></button
+          >
+        {/if}
+        <button class="small wide" onclick={() => session.add([track], true)} aria-label={`Play ${track.title} next`}>
           Next
         </button>
-        <button class="small" onclick={() => session.add([track])} aria-label={`Add ${track.title} to the queue`}>
+        <button class="small wide" onclick={() => session.add([track])} aria-label={`Add ${track.title} to the queue`}>
           Add
+        </button>
+        <button class="small" onclick={() => (session.menu = [track])} aria-label={`More for ${track.title}`}>
+          <Icon name="more" size={20} />
         </button>
       {/if}
     </li>
@@ -103,6 +115,14 @@
   .current .title {
     color: var(--accent);
     font-weight: 600;
+  }
+  .loved {
+    color: var(--accent);
+  }
+  @media (max-width: 720px) {
+    .wide {
+      display: none;
+    }
   }
   .off {
     color: var(--muted);

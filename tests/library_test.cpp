@@ -1,3 +1,4 @@
+#include <SQLiteCpp/SQLiteCpp.h>
 #include <doctest/doctest.h>
 
 #include <fileref.h>
@@ -14,6 +15,7 @@
 
 #include "core/artwork.h"
 #include "core/library.h"
+#include "core/playlist_file.h"
 #include "core/tags.h"
 #include "core/text.h"
 
@@ -322,4 +324,98 @@ TEST_CASE("a folder can be removed, and a stopped scan continues later") {
     CHECK(library.counts().tracks == 0);
     CHECK(library.counts().albums == 0);
     CHECK(fs::exists(music.root / "A/B/01 - One.mp3"));
+}
+
+namespace {
+std::string titles(const std::vector<PlaylistItem>& items) {
+    std::string out;
+    for (const auto& item : items) out += item.track.title;
+    return out;
+}
+}  // namespace
+
+TEST_CASE("playlists and favourites can be edited, and outlast their folder") {
+    Music music;
+    for (const char* name : {"a", "b", "c"}) music.add(std::string(name) + ".mp3", {{"TITLE", name}, {"ARTIST", "X"}});
+    Library library(music.database());
+    REQUIRE(library.addFolder(music.root));
+    library.scan();
+    std::vector<std::int64_t> ids;
+    for (const auto& t : library.tracks(0, 10)) ids.push_back(t.id);
+    REQUIRE(ids.size() == 3);
+
+    const auto list = library.createPlaylist("Road trip");
+    CHECK(library.addToPlaylist(list, {ids[0], ids[1], ids[2], ids[0], 999}));
+    CHECK_FALSE(library.addToPlaylist(77, {ids[0]}));
+    auto items = library.playlistItems(list);
+    REQUIRE(titles(items) == "abca");
+    CHECK(library.moveInPlaylist(list, items[3].id, items[0].id));
+    CHECK(titles(library.playlistItems(list)) == "aabc");
+    CHECK(library.moveInPlaylist(list, items[0].id, 0));
+    CHECK(titles(library.playlistItems(list)) == "abca");
+    CHECK_FALSE(library.moveInPlaylist(list, 999, 0));
+    CHECK_FALSE(library.moveInPlaylist(list, items[0].id, 999));
+    CHECK(library.removeFromPlaylist(list, items[1].id));
+    CHECK_FALSE(library.removeFromPlaylist(list, items[1].id));
+    CHECK(library.renamePlaylist(list, "Holiday"));
+    CHECK(library.playlist(list)->name == "Holiday");
+    CHECK(library.playlist(list)->tracks == 3);
+
+    CHECK(library.setFavourite(ids[1], true));
+    CHECK(library.setFavourite(ids[1], true));
+    CHECK(library.setFavourite(ids[2], true));
+    CHECK_FALSE(library.setFavourite(999, true));
+    REQUIRE(library.favourites().size() == 2);
+    CHECK(library.favourites()[0].title == "c");
+    CHECK(library.setFavourite(ids[2], false));
+
+    library.removeFolder(library.folders()[0]);
+    CHECK(library.playlistItems(list).empty());
+    CHECK(library.favourites().empty());
+    REQUIRE(library.addFolder(music.root));
+    library.scan();
+    CHECK(library.playlistItems(list).size() == 3);
+    REQUIRE(library.favourites().size() == 1);
+    CHECK(library.favourites()[0].title == "b");
+
+    CHECK(library.deletePlaylist(list));
+    CHECK_FALSE(library.deletePlaylist(list));
+    CHECK(library.playlists().empty());
+}
+
+TEST_CASE("a library from an earlier version gains playlists and keeps its music") {
+    Music music;
+    music.add("a.mp3", {{"TITLE", "a"}});
+    {
+        Library library(music.database());
+        REQUIRE(library.addFolder(music.root));
+        library.scan();
+    }
+    {
+        SQLite::Database db(toUtf8(music.database()), SQLite::OPEN_READWRITE);
+        db.exec("DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE favourites; PRAGMA user_version = 1;");
+    }
+    Library library(music.database());
+    CHECK(library.counts().tracks == 1);
+    CHECK(library.createPlaylist("New") > 0);
+}
+
+TEST_CASE("reads M3U files from any system and matches them to the library") {
+    const auto entries = readM3u("\xEF\xBB\xBF#EXTM3U\r\n#EXTINF:12,x\r\n  C:\\Old PC\\Music\\Ann\\One\\01 - a.mp3 \r\n\r\n"
+                                 "../Ann/Two/01 - a.mp3\nfile:///home/me/Bj%C3%B6rk/Hunter.flac\nhttp://radio.example/live\nmissing.mp3");
+    REQUIRE(entries.size() == 4);
+    CHECK(entries[0] == "C:\\Old PC\\Music\\Ann\\One\\01 - a.mp3");
+    const std::vector<std::string> library{"D:/M/Ann/Two/01 - a.mp3", "D:/M/Ann/One/01 - A.MP3", toUtf8(fs::path(u8"/m/björk/Hunter.flac"))};
+    CHECK(matchPaths(entries, library) == std::vector<int>{1, 0, 2, -1});
+    CHECK(readM3u("Bj\xF6rk.mp3").at(0) == toUtf8(fs::path(u8"Björk.mp3")));  // an old Windows file
+    CHECK(readM3u("").empty());
+    CHECK(matchPaths({"", "..", "/"}, library) == std::vector<int>{-1, -1, -1});
+
+    TrackSummary track;
+    track.title = "Line\nbreak";
+    track.artist = "X";
+    track.path = library[0];
+    track.durationMs = 1600;
+    CHECK(writeM3u({track}) == "#EXTM3U\n#EXTINF:2,X - Line break\nD:/M/Ann/Two/01 - a.mp3\n");
+    CHECK(readM3u(writeM3u({track})) == std::vector<std::string>{library[0]});
 }

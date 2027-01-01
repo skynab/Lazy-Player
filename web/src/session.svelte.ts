@@ -5,6 +5,7 @@ import {
   post,
   streamUrl,
   type HostState,
+  type Playlist,
   type QueueEntry,
   type Repeat,
   type Track,
@@ -16,6 +17,13 @@ class Session {
   needsPairing = $state(false);
   error = $state('');
   output = $state<'host' | 'here'>('host');
+
+  // The tracks whose menu is open, and the lists it offers.
+  menu = $state.raw<Track[] | null>(null);
+  playlists = $state.raw<Playlist[]>([]);
+  favourites = $state.raw<Track[]>([]);
+  #loved = $derived(new Set(this.favourites.map((t) => t.id)));
+  #lists = 0;
 
   #chosen = false;
   #events: EventSource | null = null;
@@ -166,11 +174,39 @@ class Session {
     if (this.#failures !== null && state.player.failures > this.#failures)
       this.error = `“${state.player.failedTitle}” could not be played and was skipped.`;
     this.#failures = state.player.failures;
+    if (state.library.lists !== this.#lists) {
+      const [playlists, favourites] = await Promise.all([get<Playlist[]>('playlists'), get<Track[]>('favourites')]);
+      this.playlists = playlists;
+      this.favourites = favourites;
+      this.#lists = state.library.lists;
+    }
     if (state.player.queueVersion !== this.#hostQueueVersion) {
       const queue = await get<{ version: number; items: QueueEntry[] }>('queue');
       this.#hostQueue = queue.items;
       this.#hostQueueVersion = queue.version;
     }
+  }
+
+  isFavourite(track: Track) {
+    return this.#loved.has(track.id);
+  }
+
+  async setFavourite(track: Track, on: boolean) {
+    await this.attempt(() => post('favourites', { track: track.id, on }));
+    await this.refresh();
+  }
+
+  // Changes a playlist. Returns false if it could not.
+  async playlist(action: 'rename' | 'delete' | 'add' | 'remove' | 'move', body: object) {
+    const done = await this.attempt(() => post(`playlists/${action}`, body));
+    await this.refresh();
+    return done !== undefined;
+  }
+
+  async createPlaylist(name: string, tracks: Track[] = []) {
+    const made = await this.attempt(() => post<{ id: number }>('playlists/create', { name, tracks: tracks.map((t) => t.id) }));
+    await this.refresh();
+    return made?.id;
   }
 
   #send(path: string, body?: object) {

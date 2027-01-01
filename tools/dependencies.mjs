@@ -26,7 +26,9 @@ const find = (name, source) => dependencies.find((d) => d.name === name && d.sou
 for (const d of dependencies) {
   for (const field of ['name', 'version', 'licence', 'kind', 'source', 'url', 'purpose'])
     if (!d[field]) errors.push(`${d.name}: "${field}" is missing`);
-  if (d.kind !== 'system' && !approved(d.licence))
+  // LGPL libraries must be separate files that people can replace.
+  const lgpl = d.licence?.startsWith('LGPL-2.1-or-later') && d.linking === 'shared';
+  if (d.kind !== 'system' && !approved(d.licence) && !lgpl)
     errors.push(`${d.name}: licence "${d.licence}" is not approved`);
   if (d.kind === 'shipped' && !existsSync(`third_party/licenses/${d.name}.txt`))
     errors.push(`${d.name}: third_party/licenses/${d.name}.txt is missing`);
@@ -36,6 +38,11 @@ for (const entry of readJson('vcpkg.json').dependencies) {
   const name = entry.name ?? entry;
   if (!find(name, 'vcpkg')) errors.push(`${name} (vcpkg) is not in dependencies.json`);
 }
+
+// FFmpeg is only LGPL without its "gpl" and "nonfree" features, and these are all the app needs.
+const ffmpeg = readJson('vcpkg.json').dependencies.find((d) => d.name === 'ffmpeg');
+if (ffmpeg?.['default-features'] !== false || ffmpeg.features.some((f) => !['avcodec', 'avformat', 'swresample'].includes(f)))
+  errors.push('ffmpeg: only the features avcodec, avformat and swresample are approved');
 
 const at = process.argv.indexOf('--installed');
 if (at > 0) {

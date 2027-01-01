@@ -6,3 +6,8 @@
 *.opus binary
 *.wav binary
 *.wma binary
+
+# Copied from vcpkg, so kept byte for byte.
+vcpkg/ports/** -text
+*.ico binary
+*.aiff binary

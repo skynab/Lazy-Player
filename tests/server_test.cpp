@@ -19,6 +19,7 @@
 #include "core/text.h"
 #include "server/access.h"
 #include "server/catalog.h"
+#include "server/converted.h"
 #include "server/discovery.h"
 #include "server/server.h"
 
@@ -53,6 +54,7 @@ struct Fixture {
 
     ServerOptions options(bool share) const {
         return {.port = 0, .share = share, .sharingFile = folder.path / "sharing.json",
+                .convertedFolder = folder.path / "converted",
                 .shareAddress = "127.0.0.1", .announce = false};
     }
     int start(bool isHost) {
@@ -84,13 +86,14 @@ struct Fixture {
         REQUIRE(response);
         return response->status;
     }
-    // Makes two albums by one artist, with the real tags missing, and scans them.
+    // Makes two albums by one artist, with no tags and one damaged file, and scans them.
     void addMusic() {
         for (const char* name : {"Ann/One/01 - a.flac", "Ann/One/02 - b.mp3", "Ann/Two/01 - c.mp3", "Ann/Two/02 - d.wma"}) {
             const auto path = folder.path / "music" / name;
             fs::create_directories(path.parent_path());
             fs::copy_file(fs::path(TEST_DATA_DIR) / ("short" + path.extension().string()), path);
         }
+        { std::ofstream(folder.path / "music/Ann/Two/02 - d.wma", std::ios::trunc) << "damaged"; }
         REQUIRE(post("/api/library/add", {{"path", toUtf8(folder.path / "music")}}) == 200);
         for (int i = 0; i < 500 && catalog.status().running; ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -195,11 +198,11 @@ TEST_CASE("the queue can be played, edited and read") {
     std::vector<std::int64_t> sorted(4);
     for (const auto& t : tracks) sorted[static_cast<std::size_t>(t.title[0] - 'a')] = t.id;
 
-    // "d" is WMA, which cannot be played yet, so it is left out.
+    // "d" is damaged, so it is left out.
     REQUIRE(f.post("/api/queue/play", {{"tracks", sorted}, {"start", 1}}) == 200);
     CHECK(titles() == "abc");
     CHECK(f.get("/api/state")["player"]["track"]["title"] == "b");
-    CHECK(f.post("/api/queue/play", {{"tracks", {sorted[3]}}}) == 409);
+    CHECK(f.post("/api/queue/play", {{"tracks", {999999}}}) == 409);
     CHECK(f.post("/api/queue/play", {{"tracks", "junk"}}) == 409);
     CHECK(f.post("/api/queue/play") == 409);
     CHECK(titles() == "abc");
@@ -256,7 +259,7 @@ TEST_CASE("only the host can see or change music folders and sharing") {
     CHECK(f.client.Get("/api/albums", headers)->status == 200);
     for (const char* path : {"/api/library", "/api/sharing/qr", "/api/hosts"})
         CHECK(f.client.Get(path, headers)->status == 404);
-    for (const char* path : {"library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove"})
+    for (const char* path : {"playlist-file", "library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove"})
         CHECK(f.client.Post("/api/" + std::string(path), headers, R"({"path":"/"})", "application/json")->status == 404);
 }
 
@@ -403,6 +406,110 @@ TEST_CASE("open pages hear about changes at once") {
     CHECK_FALSE(host.ended);
     f.server.stop();
     CHECK(host.ends());
+}
+
+TEST_CASE("other formats are sent as they are, or converted, as the browser asks") {
+    Fixture f(true);
+    const auto data = fs::path(TEST_DATA_DIR);
+    const auto get = [&](const char* name, const std::string& can) {
+        return f.client.Get("/api/tracks/" + f.open(data / name) + "/stream?can=" + can);
+    };
+    auto r = get("six.m4a", "vorbis,aac");
+    CHECK(r->get_header_value("Content-Type") == "audio/mp4");
+    CHECK(r->body == contents(data / "six.m4a"));
+    for (const auto& [name, can] : {std::pair{"six.m4a", "vorbis,aacx"}, {"lossless24.m4a", "aac"}, {"six.wma", "aac,wmav2"}, {"six.opus", ""}}) {
+        CAPTURE(name);
+        r = get(name, can);
+        CHECK(r->status == 200);
+        CHECK(r->get_header_value("Content-Type") == "audio/flac");
+        CHECK(r->body.starts_with("fLaC"));
+    }
+    const auto path = "/api/tracks/" + f.open(data / "six.wma") + "/stream";
+    const auto whole = f.client.Get(path)->body;
+    CHECK(f.client.Get(path, httplib::Headers{httplib::make_range_header({{500, 599}})})->body == whole.substr(500, 100));
+    CHECK(f.server.streaming());
+}
+
+TEST_CASE("old converted copies make room for new ones") {
+    TempFolder folder;
+    const auto data = fs::path(TEST_DATA_DIR);
+    fs::create_directories(folder.path / "c");
+    { std::ofstream(folder.path / "c" / "left.part") << "x"; }
+    ConvertedFiles files(folder.path / "c", 1);
+    CHECK_FALSE(fs::exists(folder.path / "c" / "left.part"));
+    const auto first = files.get(data / "six.wma");
+    REQUIRE(fs::exists(first));
+    CHECK(files.get(data / "six.wma") == first);
+    const auto second = files.get(data / "six.opus");
+    CHECK(fs::exists(second));
+    CHECK_FALSE(fs::exists(first));
+    { std::ofstream(folder.path / "bad.wma") << "not music"; }
+    CHECK(files.get(folder.path / "bad.wma").empty());
+    files.stop();
+    CHECK(files.get(data / "six.wma").empty());
+}
+
+TEST_CASE("playlists and favourites work over the API") {
+    Fixture f(true);
+    f.addMusic();
+    std::vector<std::int64_t> ids;
+    const auto listed = f.get("/api/tracks");
+    for (const auto& t : listed["tracks"]) ids.push_back(t["id"].get<std::int64_t>());
+    const auto before = f.get("/api/state")["library"]["lists"].get<int>();
+    auto made = f.client.Post("/api/playlists/create", json{{"name", "  Mix "}, {"tracks", ids}}.dump(), "application/json");
+    REQUIRE(made->status == 200);
+    const auto id = json::parse(made->body)["id"].get<int>();
+    const auto url = "/api/playlists/" + std::to_string(id);
+    CHECK(f.get("/api/state")["library"]["lists"].get<int>() > before);
+    CHECK(f.get("/api/playlists")[0]["name"] == "Mix");
+    const auto detail = f.get(url);
+    REQUIRE(detail["items"].size() == 4);
+    CHECK_FALSE(detail["items"][0]["track"].contains("path"));
+    CHECK(f.post("/api/playlists/move", {{"id", id}, {"item", detail["items"][3]["item"]}, {"before", detail["items"][0]["item"]}}) == 200);
+    CHECK(f.get(url)["items"][0]["item"] == detail["items"][3]["item"]);
+    CHECK(f.post("/api/playlists/remove", {{"id", id}, {"item", detail["items"][0]["item"]}}) == 200);
+    CHECK(f.post("/api/playlists/remove", {{"id", id}, {"item", detail["items"][0]["item"]}}) == 409);
+    CHECK(f.post("/api/playlists/create", {{"name", "  "}}) == 400);
+    CHECK(f.post("/api/playlists/rename", {{"id", id}}) == 400);
+    CHECK(f.post("/api/playlists/add") == 409);
+
+    const auto exported = f.client.Get("/api/playlist-file/" + std::to_string(id));
+    CHECK(exported->body.starts_with("#EXTM3U\n"));
+    auto imported = f.client.Post("/api/playlist-file?name=Copy%20two", exported->body + "gone.mp3\n", "text/plain");
+    REQUIRE(imported->status == 200);
+    CHECK(json::parse(imported->body)["found"] == 3);
+    CHECK(json::parse(imported->body)["missing"] == 1);
+    CHECK(f.client.Post("/api/playlist-file", "gone.mp3", "text/plain")->status == 404);
+    CHECK(f.client.Post("/api/playlist-file", "", "text/plain")->status == 400);
+    CHECK(f.get("/api/playlists").size() == 2);
+
+    CHECK(f.post("/api/favourites", {{"track", ids[0]}, {"on", true}}) == 200);
+    CHECK(f.get("/api/favourites")[0]["id"] == ids[0]);
+    CHECK(f.post("/api/favourites", {{"track", -1}, {"on", true}}) == 404);
+    CHECK(f.post("/api/favourites", {{"track", ids[0]}}) == 400);
+    CHECK(f.post("/api/playlists/delete", {{"id", id}}) == 200);
+    CHECK(f.client.Get(url)->status == 404);
+}
+
+TEST_CASE("new music is noticed without asking") {
+    Fixture f(true);
+    f.addMusic();
+    const auto wait = [&](int tracks) {
+        for (int i = 0; i < 1200; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(10)))
+            if (f.catalog.read([](const Library& l) { return l.counts().tracks - l.counts().unavailable; }) == tracks) return true;
+        return false;
+    };
+    REQUIRE(wait(4));
+    fs::create_directories(f.folder.path / "music/Bob/Vol. 2");
+    fs::copy_file(fs::path(TEST_DATA_DIR) / "short.mp3", f.folder.path / "music/Bob/Vol. 2/01 - new.mp3");
+    CHECK(wait(5));
+    fs::remove_all(f.folder.path / "music/Ann/One");
+    CHECK(wait(3));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const auto version = f.catalog.status().version;
+    { std::ofstream(f.folder.path / "music/notes.txt") << "not music"; }
+    std::this_thread::sleep_for(std::chrono::milliseconds(4000));
+    CHECK(f.catalog.status().version == version);  // and a scan does not set off another
 }
 
 TEST_CASE("bad folders are refused") {

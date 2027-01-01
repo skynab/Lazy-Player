@@ -155,6 +155,7 @@
           <button class="button primary" onclick={() => session.play(album!.tracks, 0, false)}>Play</button>
           <button class="button" onclick={() => session.play(album!.tracks, 0, true)}>Shuffle</button>
           <button class="button" onclick={() => session.add(album!.tracks)}>Add to queue</button>
+          <button class="button" onclick={() => (session.menu = album!.tracks)}>Add to playlist</button>
         </div>
       </div>
     </div>

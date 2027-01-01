@@ -30,4 +30,7 @@ std::string repairText(std::string_view text);
 // ("Êèíî") or Japanese, and would show as nonsense.
 bool looksGarbled(std::string_view text);
 
+// The text of a file from any era: UTF-8 if it is valid, otherwise Windows-1252.
+std::string textFromBytes(std::string_view bytes);
+
 }  // namespace lazy

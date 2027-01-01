@@ -154,4 +154,16 @@ bool looksGarbled(std::string_view text) {
     return false;
 }
 
+std::string textFromBytes(std::string_view bytes) {
+    if (bytes.starts_with("\xEF\xBB\xBF")) bytes.remove_prefix(3);
+    if (decode(bytes, true)) return std::string(bytes);
+    std::u32string out;
+    for (const char byte : bytes) {
+        const auto b = static_cast<unsigned char>(byte);
+        const char32_t c = b >= 0x80 && b < 0xA0 ? kWindows1252[b - 0x80] : b;
+        out += c || !b ? c : kBad;
+    }
+    return encodeUtf8(out);
+}
+
 }  // namespace lazy

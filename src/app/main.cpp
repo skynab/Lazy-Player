@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "app/awake.h"
 #include "app/scan_command.h"
 #include "app/session.h"
 #include "audio/player.h"
@@ -35,14 +36,16 @@ constexpr const char* kHelp =
     "  --version    show the version\n"
     "  --help       show this help\n";
 
-// Saves the session every few seconds and at the end, when it has changed.
-class SessionSaver {
+// Every few seconds: saves the session if it has changed, and keeps the computer awake for
+// other devices that are playing. Saves once more at the end.
+class Housekeeper {
 public:
-    SessionSaver(const lazy::Player& player, std::filesystem::path file, std::string saved, bool enabled)
-        : player_(player), file_(std::move(file)), saved_(std::move(saved)) {
-        if (enabled) thread_ = std::thread([this] { run(); });
+    Housekeeper(const lazy::Player& player, const lazy::Server& server, std::filesystem::path file, std::string saved,
+                bool saving)
+        : player_(player), server_(server), file_(std::move(file)), saved_(std::move(saved)), saving_(saving) {
+        thread_ = std::thread([this] { run(); });
     }
-    ~SessionSaver() {
+    ~Housekeeper() {
         {
             std::scoped_lock lock(mutex_);
             done_ = true;
@@ -54,10 +57,12 @@ public:
 private:
     void run() {
         std::unique_lock lock(mutex_);
+        lazy::KeepAwake awake;
         bool done = false;
         while (!done) {
             done = wake_.wait_for(lock, std::chrono::seconds(10), [this] { return done_; });
-            auto text = lazy::saveSession(player_);
+            awake.set(server_.streaming());
+            auto text = saving_ ? lazy::saveSession(player_) : saved_;
             if (text == saved_) continue;
             lazy::writeFile(file_, text);
             saved_ = std::move(text);
@@ -65,8 +70,10 @@ private:
     }
 
     const lazy::Player& player_;
+    const lazy::Server& server_;
     std::filesystem::path file_;
     std::string saved_;
+    const bool saving_;
     std::mutex mutex_;
     std::condition_variable wake_;
     bool done_ = false;
@@ -131,21 +138,25 @@ int run(const std::vector<std::filesystem::path>& args) {
     if (!track.empty()) {
         opened = catalog.openFile(track);
         if (!opened)
-            return complain("The file could not be opened. MP3, FLAC and WAV are supported so far.");
+            return complain("The file could not be opened. It may be damaged, copy-protected or not music.");
     }
 
     options.sharingFile = data / "sharing.json";
+    options.convertedFolder = data / "converted";
     lazy::Server server(player, catalog, options);
-    if (!server.start())
+    if (!server.start()) {
+        // Started twice: show the window that is already open, perhaps hidden in the tray.
+        if (!headless && track.empty() && lazy::showRunningWindow(options.port)) return 0;
         return complain("Port " + std::to_string(options.port) +
                         " is in use. Lazy Player may already be running; if not, choose another with --port.");
+    }
 
     const auto sessionFile = data / "session.json";
     auto saved = lazy::readFile(sessionFile);
     lazy::restoreSession(saved, player, catalog, !opened);
     if (opened) player.setQueue(lazy::queueItems(catalog.tracks({*opened})), 0, false);
     catalog.startScan();  // notice music added since last time
-    SessionSaver saver(player, sessionFile, std::move(saved), !opened);
+    Housekeeper housekeeper(player, server, sessionFile, std::move(saved), !opened);
 
     const auto url = "http://127.0.0.1:" + std::to_string(server.port()) + "/";
     std::cout << "This computer: " << url << "\n";
@@ -167,7 +178,25 @@ int run(const std::vector<std::filesystem::path>& args) {
         }
     } else {
         try {
-            lazy::runWindow(url);
+            lazy::WindowControls controls;
+            controls.port = server.port();
+            controls.now = [&] {
+                const auto s = player.state();
+                const auto t = s.key ? catalog.track(s.track) : std::nullopt;
+                lazy::NowPlaying now{t.has_value(), s.playing, {}, {}, {}, {}};
+                if (!t) return now;
+                now.title = t->title;
+                now.artist = t->artist;
+                now.album = t->album;
+                if (!t->artwork.empty()) now.coverUrl = url + "api/artwork/" + t->artwork;
+                return now;
+            };
+            controls.play = [&] { player.play(); };
+            controls.pause = [&] { player.pause(); };
+            controls.next = [&] { player.next(); };
+            controls.previous = [&] { player.previous(); };
+            controls.keepRunning = [&] { return server.sharePort() != 0; };
+            lazy::runWindow(url, std::move(controls));
         } catch (const std::exception& e) {
             return complain(std::string("The window could not open: ") + e.what());
         }

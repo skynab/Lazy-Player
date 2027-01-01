@@ -53,6 +53,19 @@ struct TrackSummary {
     bool available = true;  // the file was there at the last scan, and is not damaged or protected
 };
 
+struct PlaylistSummary {
+    std::int64_t id = 0;
+    std::string name;
+    int tracks = 0;
+    std::int64_t durationMs = 0;
+};
+
+// One place in a playlist. The same track can have several.
+struct PlaylistItem {
+    std::int64_t id = 0;
+    TrackSummary track;
+};
+
 struct LibraryCounts {
     int tracks = 0, albums = 0, artists = 0, unavailable = 0;
 };
@@ -99,6 +112,23 @@ public:
     std::vector<TrackSummary> search(const std::string& text, int limit = 50) const;
     std::string artwork(const std::string& name) const;  // JPEG data, or ""
     std::vector<AttentionItem> needsAttention() const;
+    std::vector<std::string> trackPaths() const;  // by id
+    std::vector<std::int64_t> trackIds(const std::vector<std::string>& paths) const;  // unknown ones are left out
+
+    // Playlists and favourites remember file paths. They outlast an unplugged drive, and
+    // also a folder that is removed and added again. Tracks not in the library are hidden.
+    std::vector<PlaylistSummary> playlists() const;
+    std::optional<PlaylistSummary> playlist(std::int64_t id) const;
+    std::vector<PlaylistItem> playlistItems(std::int64_t playlist) const;
+    std::int64_t createPlaylist(const std::string& name);
+    bool renamePlaylist(std::int64_t id, const std::string& name);
+    bool deletePlaylist(std::int64_t id);
+    bool addToPlaylist(std::int64_t id, const std::vector<std::int64_t>& tracks);
+    bool removeFromPlaylist(std::int64_t id, std::int64_t item);
+    // Puts the item just before another one, or last if "before" is 0.
+    bool moveInPlaylist(std::int64_t id, std::int64_t item, std::int64_t before);
+    std::vector<TrackSummary> favourites() const;  // newest first
+    bool setFavourite(std::int64_t track, bool on);
 
 private:
     struct Impl;

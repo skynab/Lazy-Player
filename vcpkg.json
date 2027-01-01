@@ -6,6 +6,8 @@
   "dependencies": [
     { "name": "cpp-httplib", "default-features": false },
     "doctest",
+    "efsw",
+    { "name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample"] },
     "mdns",
     "miniaudio",
     "nayuki-qr-code-generator",

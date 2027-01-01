@@ -2,12 +2,14 @@
   import { onMount } from 'svelte';
   import { pair } from './api';
   import PlayerBar from './parts/PlayerBar.svelte';
+  import TrackMenu from './parts/TrackMenu.svelte';
   import { router } from './router.svelte';
   import { session } from './session.svelte';
   import About from './views/About.svelte';
   import Browse from './views/Browse.svelte';
   import Devices from './views/Devices.svelte';
   import LibraryFolders from './views/LibraryFolders.svelte';
+  import Playlists from './views/Playlists.svelte';
   import Queue from './views/Queue.svelte';
 
   let code = $state('');
@@ -18,9 +20,11 @@
     ['artists', 'Artists'],
     ['genres', 'Genres'],
     ['songs', 'Songs'],
+    ['playlists', 'Playlists'],
+    ['favourites', 'Favourites'],
     ['search', 'Search'],
   ];
-  const section = $derived({ album: 'albums', artist: 'artists', genre: 'genres' }[router.view] ?? router.view);
+  const section = $derived({ album: 'albums', artist: 'artists', genre: 'genres', playlist: 'playlists' }[router.view] ?? router.view);
 
   async function submitCode(event: SubmitEvent) {
     event.preventDefault();
@@ -32,7 +36,7 @@
   function keydown(event: KeyboardEvent) {
     // Space plays and pauses, unless it already means something to the focused control.
     const target = event.target as HTMLElement;
-    if (event.key !== ' ' || target.closest('button, input, select, a, summary') || !session.track) return;
+    if (event.key !== ' ' || target.closest('button, input, select, a, summary, dialog') || !session.track) return;
     event.preventDefault();
     void session.toggle();
   }
@@ -96,6 +100,8 @@
       {/if}
       {#if router.view === 'queue'}
         <Queue />
+      {:else if router.view === 'playlists' || router.view === 'playlist' || router.view === 'favourites'}
+        <Playlists />
       {:else if router.view === 'library'}
         <LibraryFolders />
       {:else if router.view === 'about'}
@@ -107,6 +113,7 @@
       {/if}
     </main>
     <PlayerBar />
+    {#if session.menu}<TrackMenu tracks={session.menu} />{/if}
   </div>
 {/if}
 

@@ -19,7 +19,13 @@ namespace lazy {
 namespace {
 
 namespace fs = std::filesystem;
-constexpr int kSchemaVersion = 1;
+constexpr int kSchemaVersion = 2;
+
+// Takes the right to write from the start. Otherwise a change that begins by reading would
+// fail if the other connection (the scan, or the interface) wrote in between.
+struct Change : SQLite::Transaction {
+    explicit Change(SQLite::Database& db) : Transaction(db, SQLite::TransactionBehavior::IMMEDIATE) {}
+};
 
 constexpr const char* kSchema = R"(
 CREATE TABLE folders (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
@@ -54,6 +60,16 @@ CREATE TABLE track_genres (
   PRIMARY KEY (track_id, genre_id)) WITHOUT ROWID;
 CREATE VIRTUAL TABLE track_search USING fts5(
   title, artist, album, tokenize = 'unicode61 remove_diacritics 2');
+)";
+
+// Added in version 2.
+constexpr const char* kPlaylistSchema = R"(
+CREATE TABLE playlists (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE playlist_items (
+  id INTEGER PRIMARY KEY, playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL, path TEXT NOT NULL);
+CREATE INDEX playlist_items_order ON playlist_items(playlist_id, position);
+CREATE TABLE favourites (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
 )";
 
 // A cover's name contains its size, so a browser never shows an old cover that had the same id.
@@ -155,9 +171,10 @@ struct Library::Impl {
         const int version = db.execAndGet("PRAGMA user_version").getInt();
         if (version > kSchemaVersion)
             throw std::runtime_error("this library was made by a newer version of Lazy Player");
-        if (version == 0) {
-            SQLite::Transaction change(db);
-            db.exec(kSchema);
+        if (version < kSchemaVersion) {
+            Change change(db);
+            if (version < 1) db.exec(kSchema);
+            if (version < 2) db.exec(kPlaylistSchema);
             db.exec("PRAGMA user_version = " + std::to_string(kSchemaVersion));
             change.commit();
         }
@@ -256,7 +273,7 @@ struct Library::Impl {
 
         std::vector<FoundFile> toRead;
         {
-            SQLite::Transaction change(db);
+            Change change(db);
             for (auto& file : files) {
                 const auto it = known.find(toUtf8(file.path));
                 if (it != known.end()) it->second.seen = true;
@@ -285,7 +302,7 @@ struct Library::Impl {
             const auto count = std::min(kBatch, toRead.size() - start);
             std::vector<TrackRecord> records(count);
             parallelFor(count, [&](std::size_t i) { records[i] = readTrack(toRead[start + i].path, root); });
-            SQLite::Transaction change(db);
+            Change change(db);
             for (std::size_t i = 0; i < count; ++i) save(folder, toRead[start + i], records[i]);
             change.commit();
             if (progress && !progress(static_cast<int>(start + count), static_cast<int>(toRead.size()))) {
@@ -308,7 +325,7 @@ struct Library::Impl {
         }
         rows.reset();
 
-        SQLite::Transaction change(db);
+        Change change(db);
         db.exec("CREATE TEMP TABLE IF NOT EXISTS old_albums(track INTEGER PRIMARY KEY, album INTEGER);"
                 "DELETE FROM old_albums;"
                 "INSERT INTO old_albums SELECT id, album_id FROM tracks;"
@@ -365,7 +382,7 @@ struct Library::Impl {
                 auto& job = jobs[start + i];
                 job.cover = findCover(job.tracks, job.lookInside);
             });
-            SQLite::Transaction change(db);
+            Change change(db);
             for (std::size_t i = 0; i < count; ++i) {
                 auto& job = jobs[start + i];
                 if (job.cover) {
@@ -408,6 +425,22 @@ struct Library::Impl {
         return out;
     }
 
+    static std::vector<PlaylistSummary> readPlaylists(SQLite::Statement& rows) {
+        std::vector<PlaylistSummary> out;
+        while (rows.executeStep())
+            out.push_back({rows.getColumn(0).getInt64(), rows.getColumn(1).getString(), rows.getColumn(2).getInt(),
+                           rows.getColumn(3).getInt64()});
+        rows.reset();
+        return out;
+    }
+
+    // Runs one change and tells whether it had any effect.
+    template <typename... Args>
+    bool changes(const std::string& sql, const Args&... args) {
+        run(sql, args...);
+        return db.getChanges() > 0;
+    }
+
     static std::vector<AlbumSummary> readAlbums(SQLite::Statement& rows) {
         std::vector<AlbumSummary> out;
         while (rows.executeStep())
@@ -437,7 +470,7 @@ bool Library::addFolder(const fs::path& folder) {
     for (const auto& [id, other] : existing)
         if (isInside(path, other)) return true;
 
-    SQLite::Transaction change(impl_->db);
+    Change change(impl_->db);
     impl_->run("INSERT INTO folders(path) VALUES(?)", toUtf8(path));
     const auto added = impl_->db.getLastInsertRowid();
     for (const auto& [id, other] : existing) {
@@ -458,7 +491,7 @@ std::vector<std::string> Library::folders() const {
 }
 
 void Library::removeFolder(const std::string& folder) {
-    SQLite::Transaction change(impl_->db);
+    Change change(impl_->db);
     impl_->run("DELETE FROM folders WHERE path = ?", folder);  // its tracks go with it
     change.commit();
     impl_->regroup();
@@ -593,6 +626,106 @@ std::vector<AttentionItem> Library::needsAttention() const {
     while (rows.executeStep()) out.push_back({rows.getColumn(0).getString(), rows.getColumn(1).getString()});
     rows.reset();
     return out;
+}
+
+std::vector<std::string> Library::trackPaths() const {
+    std::vector<std::string> out;
+    auto& rows = impl_->query("SELECT path FROM tracks ORDER BY id");
+    while (rows.executeStep()) out.push_back(rows.getColumn(0).getString());
+    rows.reset();
+    return out;
+}
+
+std::vector<std::int64_t> Library::trackIds(const std::vector<std::string>& paths) const {
+    std::vector<std::int64_t> out;
+    for (const auto& path : paths)
+        if (const auto id = impl_->number("SELECT id FROM tracks WHERE path = ?", path)) out.push_back(id);
+    return out;
+}
+
+namespace {
+std::string playlistQuery(const std::string& where) {
+    return "SELECT p.id, p.name, count(t.id), ifnull(sum(t.duration_ms), 0) FROM playlists p"
+           " LEFT JOIN playlist_items i ON i.playlist_id = p.id LEFT JOIN tracks t ON t.path = i.path " +
+           where + " GROUP BY p.id ORDER BY p.name COLLATE NOCASE, p.id";
+}
+}  // namespace
+
+std::vector<PlaylistSummary> Library::playlists() const {
+    return Impl::readPlaylists(impl_->query(playlistQuery("")));
+}
+
+std::optional<PlaylistSummary> Library::playlist(std::int64_t id) const {
+    auto found = Impl::readPlaylists(impl_->query(playlistQuery("WHERE p.id = ?"), id));
+    return found.empty() ? std::nullopt : std::optional(std::move(found.front()));
+}
+
+std::vector<PlaylistItem> Library::playlistItems(std::int64_t playlist) const {
+    std::vector<PlaylistItem> out;
+    auto& rows = impl_->query(
+        "SELECT i.id FROM playlist_items i JOIN tracks t ON t.path = i.path WHERE i.playlist_id = ? ORDER BY i.position",
+        playlist);
+    while (rows.executeStep()) out.push_back({rows.getColumn(0).getInt64(), {}});
+    rows.reset();
+    auto tracks = Impl::readTracks(impl_->query(
+        trackQuery("JOIN playlist_items i ON i.path = t.path WHERE i.playlist_id = ? ORDER BY i.position"), playlist));
+    for (std::size_t i = 0; i < out.size() && i < tracks.size(); ++i) out[i].track = std::move(tracks[i]);
+    return out;
+}
+
+std::int64_t Library::createPlaylist(const std::string& name) {
+    impl_->run("INSERT INTO playlists(name) VALUES(?)", name);
+    return impl_->db.getLastInsertRowid();
+}
+
+bool Library::renamePlaylist(std::int64_t id, const std::string& name) {
+    return impl_->changes("UPDATE playlists SET name = ? WHERE id = ?", name, id);
+}
+
+bool Library::deletePlaylist(std::int64_t id) { return impl_->changes("DELETE FROM playlists WHERE id = ?", id); }
+
+bool Library::addToPlaylist(std::int64_t id, const std::vector<std::int64_t>& tracks) {
+    Change change(impl_->db);
+    if (!impl_->number("SELECT id FROM playlists WHERE id = ?", id)) return false;
+    auto position = impl_->number("SELECT ifnull(max(position), 0) FROM playlist_items WHERE playlist_id = ?", id);
+    for (const auto track : tracks)
+        impl_->run("INSERT INTO playlist_items(playlist_id, position, path) SELECT ?, ?, path FROM tracks WHERE id = ?",
+                   id, ++position, track);
+    change.commit();
+    return true;
+}
+
+bool Library::removeFromPlaylist(std::int64_t id, std::int64_t item) {
+    return impl_->changes("DELETE FROM playlist_items WHERE playlist_id = ? AND id = ?", id, item);
+}
+
+bool Library::moveInPlaylist(std::int64_t id, std::int64_t item, std::int64_t before) {
+    Change change(impl_->db);
+    std::vector<std::int64_t> order;
+    auto& rows = impl_->query("SELECT id FROM playlist_items WHERE playlist_id = ? ORDER BY position", id);
+    while (rows.executeStep()) order.push_back(rows.getColumn(0).getInt64());
+    rows.reset();
+    const auto from = std::ranges::find(order, item);
+    if (from == order.end() || item == before) return false;
+    order.erase(from);
+    const auto to = before ? std::ranges::find(order, before) : order.end();
+    if (before && to == order.end()) return false;
+    order.insert(to, item);
+    for (std::size_t i = 0; i < order.size(); ++i)
+        impl_->run("UPDATE playlist_items SET position = ? WHERE id = ?", static_cast<std::int64_t>(i) + 1, order[i]);
+    change.commit();
+    return true;
+}
+
+std::vector<TrackSummary> Library::favourites() const {
+    return Impl::readTracks(impl_->query(trackQuery("JOIN favourites f ON f.path = t.path ORDER BY f.id DESC")));
+}
+
+bool Library::setFavourite(std::int64_t track, bool on) {
+    if (!impl_->number("SELECT id FROM tracks WHERE id = ?", track)) return false;
+    if (on) impl_->run("INSERT INTO favourites(path) SELECT path FROM tracks WHERE id = ? ON CONFLICT DO NOTHING", track);
+    else impl_->run("DELETE FROM favourites WHERE path = (SELECT path FROM tracks WHERE id = ?)", track);
+    return true;
 }
 
 }  // namespace lazy

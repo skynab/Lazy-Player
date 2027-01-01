@@ -40,7 +40,7 @@ public:
     Player(const Player&) = delete;
     Player& operator=(const Player&) = delete;
 
-    // True for the file types this player can decode so far.
+    // True for the file types this player can decode.
     static bool canPlay(const std::filesystem::path& file);
 
     void setQueue(std::vector<QueueItem> items, std::size_t start, bool play, double position = 0);

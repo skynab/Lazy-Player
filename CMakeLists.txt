@@ -15,6 +15,8 @@ find_package(doctest CONFIG REQUIRED)
 find_package(taglib CONFIG REQUIRED)
 find_package(SQLiteCpp CONFIG REQUIRED)
 find_package(unofficial-nayuki-qr-code-generator CONFIG REQUIRED)
+find_package(efsw CONFIG REQUIRED)
+find_package(FFMPEG REQUIRED)
 find_path(MDNS_INCLUDE_DIR mdns.h REQUIRED)
 find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 find_path(STB_INCLUDE_DIR stb_image.h REQUIRED)
@@ -81,44 +83,54 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(miniaudio_impl PUBLIC m)
 endif()
 
-add_library(lazy_audio STATIC src/audio/player.cpp src/audio/queue.cpp)
+add_library(lazy_audio STATIC src/audio/media.cpp src/audio/player.cpp src/audio/queue.cpp)
 target_include_directories(lazy_audio PUBLIC src)
-target_link_libraries(lazy_audio PRIVATE miniaudio_impl)
+target_include_directories(lazy_audio SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
+target_link_libraries(lazy_audio PRIVATE miniaudio_impl ${FFMPEG_LIBRARIES})
 
 add_library(lazy_core STATIC src/core/artwork.cpp src/core/files.cpp src/core/grouping.cpp src/core/guess.cpp
-  src/core/library.cpp src/core/tags.cpp src/core/text.cpp)
+  src/core/library.cpp src/core/playlist_file.cpp src/core/tags.cpp src/core/text.cpp)
 target_include_directories(lazy_core PUBLIC src)
 target_include_directories(lazy_core SYSTEM PRIVATE "${STB_INCLUDE_DIR}")
 target_link_libraries(lazy_core PUBLIC Threads::Threads PRIVATE TagLib::tag SQLiteCpp)
 
-add_library(lazy_server STATIC src/server/access.cpp src/server/catalog.cpp src/server/discovery.cpp
-  src/server/network.cpp src/server/server.cpp "${WEB_CPP}")
+add_library(lazy_server STATIC src/server/access.cpp src/server/catalog.cpp src/server/converted.cpp
+  src/server/discovery.cpp src/server/network.cpp src/server/server.cpp src/server/watcher.cpp "${WEB_CPP}")
 target_link_libraries(lazy_server PUBLIC lazy_audio lazy_core
   PRIVATE httplib::httplib nlohmann_json::nlohmann_json
+  $<IF:$<TARGET_EXISTS:efsw::efsw-static>,efsw::efsw-static,efsw::efsw>
   unofficial::nayuki-qr-code-generator::nayuki-qr-code-generator)
 target_include_directories(lazy_server SYSTEM PRIVATE "${MDNS_INCLUDE_DIR}")
 if(WIN32)
   target_link_libraries(lazy_server PRIVATE ws2_32 iphlpapi)
 endif()
 
-add_executable(lazyplayer src/app/main.cpp src/app/scan_command.cpp src/app/session.cpp src/desktop/window.cpp)
+add_executable(lazyplayer src/app/main.cpp src/app/awake.cpp src/app/scan_command.cpp src/app/session.cpp src/desktop/window.cpp)
 target_compile_definitions(lazyplayer PRIVATE LAZY_VERSION="${PROJECT_VERSION}")
 target_link_libraries(lazyplayer PRIVATE lazy_core lazy_server webview::core
   nlohmann_json::nlohmann_json)
+
+if(WIN32)
+  target_sources(lazyplayer PRIVATE src/desktop/system_windows.cpp src/desktop/resources/app.rc)
+  target_link_libraries(lazyplayer PRIVATE comctl32 shell32 runtimeobject)
+elseif(APPLE)
+  target_link_libraries(lazyplayer PRIVATE "-framework IOKit" "-framework CoreFoundation")
+endif()
 
 # --- Tests ----------------------------------------------------------------------
 enable_testing()
 add_executable(lazy_tests tests/main.cpp tests/library_test.cpp tests/organise_test.cpp
   tests/player_test.cpp tests/queue_test.cpp tests/server_test.cpp src/app/session.cpp)
 target_compile_definitions(lazy_tests PRIVATE TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data")
-target_link_libraries(lazy_tests PRIVATE lazy_core lazy_server TagLib::tag doctest::doctest httplib::httplib
+target_link_libraries(lazy_tests PRIVATE lazy_core lazy_server miniaudio_impl SQLiteCpp TagLib::tag doctest::doctest httplib::httplib
   nlohmann_json::nlohmann_json)
 # Separate processes, so "ctest -j" can run them at the same time.
 add_test(NAME library COMMAND lazy_tests --source-file=*library_test.cpp)
 add_test(NAME organise COMMAND lazy_tests --source-file=*organise_test.cpp)
 add_test(NAME player COMMAND lazy_tests --source-file=*player_test.cpp)
 add_test(NAME queue COMMAND lazy_tests --source-file=*queue_test.cpp)
-# The server tests mostly wait, so they are split by name. Every test is in exactly one half.
+# The server tests mostly wait, so they are split by name. Every test is in exactly one part.
 set(NETWORK_TESTS "*shar*,*device*,*hear*,*copies*,*copy*")
-add_test(NAME server COMMAND lazy_tests --source-file=*server_test.cpp "--test-case-exclude=${NETWORK_TESTS}")
+add_test(NAME server COMMAND lazy_tests --source-file=*server_test.cpp "--test-case-exclude=${NETWORK_TESTS},*noticed*")
+add_test(NAME watching COMMAND lazy_tests --source-file=*server_test.cpp "--test-case=*noticed*")
 add_test(NAME sharing COMMAND lazy_tests --source-file=*server_test.cpp "--test-case=${NETWORK_TESTS}")

@@ -3,6 +3,7 @@
 #include <webview/webview.h>
 
 #include <iostream>
+#include <memory>
 #include <nlohmann/json.hpp>
 
 #ifdef _WIN32
@@ -10,6 +11,8 @@
 #include <shobjidl.h>
 #include <windows.h>
 #include <wrl/client.h>
+
+#include "desktop/system_windows.h"
 #endif
 
 namespace lazy {
@@ -68,7 +71,11 @@ void prepareWindowThread() {
 #endif
 }
 
-void runWindow(const std::string& url) {
+#ifndef _WIN32
+bool showRunningWindow(int) { return false; }
+#endif
+
+void runWindow(const std::string& url, [[maybe_unused]] WindowControls controls) {
     webview::webview window(false, nullptr);
     window.set_title("Lazy Player");
     window.set_size(1180, 780, WEBVIEW_HINT_NONE);
@@ -83,6 +90,9 @@ void runWindow(const std::string& url) {
             window.resolve(id, 0, nlohmann::json(path).dump());
         });
     }, nullptr);
+    std::unique_ptr<SystemControls> system;
+    if (const auto handle = window.window(); handle.ok())
+        system = std::make_unique<SystemControls>(static_cast<HWND>(handle.value()), std::move(controls));
 #endif
     window.navigate(url);
     window.run();

@@ -10,6 +10,7 @@
 
 #include "audio/queue.h"
 #include "core/library.h"
+#include "server/watcher.h"
 
 namespace lazy {
 
@@ -17,6 +18,7 @@ struct ScanStatus {
     bool running = false;
     int done = 0, total = 0;
     std::uint64_t version = 1;  // changes when the library's contents may have
+    std::uint64_t lists = 1;    // changes when playlists or favourites may have
     std::string problem;        // what went wrong in the last scan, or ""
 };
 
@@ -34,6 +36,18 @@ public:
     auto read(const Use& use) const {
         std::scoped_lock lock(mutex_);
         return use(static_cast<const Library&>(library_));
+    }
+
+    // Runs "use" to change playlists or favourites.
+    template <typename Use>
+    auto changeLists(const Use& use) {
+        auto result = [&] {
+            std::scoped_lock lock(mutex_);
+            return use(library_);
+        }();
+        std::scoped_lock lock(scanMutex_);
+        ++status_.lists;
+        return result;
     }
 
     std::optional<std::int64_t> openFile(const std::filesystem::path& file);  // nullopt if unreadable
@@ -58,6 +72,8 @@ private:
     bool scanAgain_ = false;
     std::thread scanner_;
     std::atomic<bool> stopping_ = false;
+
+    FolderWatcher watcher_;  // last, so it stops first
 };
 
 // True if the host's audio engine can play this track now.

@@ -1,14 +1,19 @@
 #include <doctest/doctest.h>
+#include <miniaudio.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <string>
 #include <thread>
 
+#include "audio/media.h"
 #include "audio/player.h"
 
 using namespace lazy;
@@ -233,5 +238,156 @@ TEST_CASE("opens file names in any language") {
     }
     fs::remove(copy);
     CHECK(Player::canPlay(fs::path(u8"音楽.FLAC")));
-    CHECK_FALSE(Player::canPlay("song.wma"));
+    for (const char* name : {"a.m4a", "a.OGG", "a.opus", "a.wma", "a.aiff"}) CHECK(Player::canPlay(name));
+    CHECK_FALSE(Player::canPlay("a.m4p"));  // copy-protected
+    CHECK_FALSE(Player::canPlay("a.txt"));
+}
+
+TEST_CASE("plays M4A, Ogg, Opus, WMA and AIFF") {
+    for (const char* name : {"short.m4a", "short.ogg", "short.opus", "short.wma", "short.aiff"}) {
+        CAPTURE(name);
+        Player player(Player::NoDevice{48000});
+        player.setQueue(files({name}), 0, true);
+        const auto sound = renderAll(player);
+        CHECK(std::abs(static_cast<double>(sound.size()) / 2 / 48000 - 1) < 0.06);
+        CHECK(std::ranges::max(sound) > 0.05);
+        CHECK(player.state().failures == 0);
+    }
+}
+
+TEST_CASE("the silence that AAC encoders add is removed") {
+    Player player(Player::NoDevice{44100});
+    player.setQueue(files({"gap-a.m4a", "gap-b.m4a"}), 0, true);
+    const auto sound = renderAll(player);
+    CHECK(sound.size() == 88200 * 2);
+    double worst = 0;
+    // The encoder itself disturbs the first and last moments of each file a little.
+    for (std::size_t i = 3000; i < std::min<std::size_t>(sound.size() / 2, 85200); ++i) {
+        if (i > 41000 && i < 47200) continue;
+        const double tone = 16000.0 / 32768 * std::sin(2 * std::numbers::pi * static_cast<double>(i) / 100);
+        worst = std::max(worst, std::abs(sound[i * 2] - tone));
+    }
+    CHECK(worst < 0.2);  // the FFmpeg program gives 0.155 for these files too
+}
+
+TEST_CASE("one channel is as loud as two") {
+    const auto loudest = [](const char* name) {
+        Player player(Player::NoDevice{48000});
+        player.setQueue(files({name}), 0, true);
+        return std::ranges::max(renderAll(player));
+    };
+    CHECK(loudest("short.aiff") == doctest::Approx(loudest("short.wav")).epsilon(0.02));
+}
+
+TEST_CASE("seeks to the right place in every format") {
+    for (const std::string name : {"six.m4a", "six.ogg", "six.opus", "six.wma"}) {
+        for (const double target : {4.0, 0.0, 5.5, 1.25}) {  // forwards and backwards
+            CAPTURE(name);
+            CAPTURE(target);
+            const auto reader = MediaReader::open(kData / name);
+            REQUIRE(reader);
+            std::vector<float> buffer(4096);
+            reader->read(buffer.data(), 2048);
+            REQUIRE(reader->seek(target));
+            std::size_t frames = 0;
+            while (const auto n = reader->read(buffer.data(), 2048)) frames += n;
+            CHECK(std::abs(static_cast<double>(frames) / reader->rate() - (6 - target)) < (name == "six.wma" ? 0.1 : 0.06));  // WMA is less exact
+        }
+    }
+}
+
+namespace {
+// Reads the copies with a different library from the one that made them.
+struct CopyReader {
+    mutable ma_decoder decoder{};
+    bool ok;
+    explicit CopyReader(const fs::path& file) {
+        const auto config = ma_decoder_config_init(ma_format_f32, 2, 0);
+#ifdef _WIN32
+        ok = ma_decoder_init_file_w(file.c_str(), &config, &decoder) == MA_SUCCESS;
+#else
+        ok = ma_decoder_init_file(file.c_str(), &config, &decoder) == MA_SUCCESS;
+#endif
+    }
+    ~CopyReader() {
+        if (ok) ma_decoder_uninit(&decoder);
+    }
+    std::size_t read(float* out, std::size_t frames) const {
+        ma_uint64 count = 0;
+        ma_decoder_read_pcm_frames(&decoder, out, frames, &count);
+        return static_cast<std::size_t>(count);
+    }
+};
+}  // namespace
+
+TEST_CASE("makes FLAC copies") {
+    const auto copy = fs::temp_directory_path() / u8"lazy copy é 音.flac";
+    const std::atomic<bool> go = false, stop = true;
+    for (const std::string name : {"six.wma", "six.opus", "six.m4a", "lossless24.m4a", "short.aiff"}) {
+        CAPTURE(name);
+        REQUIRE(convertToFlac(kData / name, copy, go));
+        const auto original = MediaReader::open(kData / name);
+        const CopyReader made(copy);
+        REQUIRE(original);
+        REQUIRE(made.ok);
+        CHECK(made.decoder.outputSampleRate == original->rate());
+        std::vector<float> a(2048), b(2048);
+        std::size_t frames = 0;
+        double worst = 0;
+        while (true) {
+            const auto n = original->read(a.data(), 1024);
+            std::size_t m = 0;
+            while (m < n) {
+                const auto got = made.read(b.data() + m * 2, n - m);
+                if (!got) break;
+                m += got;
+            }
+            REQUIRE(m == n);
+            if (!n) break;
+            for (std::size_t i = 0; i < n * 2; ++i) worst = std::max(worst, std::abs(static_cast<double>(a[i]) - b[i]));
+            frames += n;
+        }
+        CHECK(made.read(b.data(), 1) == 0);
+        CHECK(frames > 0);
+        // 24-bit files keep their quality. Others may differ by the last bits of 16.
+        CHECK(worst < (name == "lossless24.m4a" ? 1.0 / (1 << 22) : 3.0 / 32768));
+    }
+    CHECK_FALSE(convertToFlac(kData / "six.wma", copy, stop));
+    std::error_code ignored;
+    fs::remove(copy, ignored);
+}
+
+TEST_CASE("damaged and empty files fail without a crash") {
+    const auto bad = fs::temp_directory_path() / "lazy bad";
+    const std::atomic<bool> go = false;
+    for (const char* name : {"six.m4a", "six.ogg", "six.opus", "six.wma", "short.aiff"}) {
+        std::ifstream in(kData / name, std::ios::binary);
+        const std::string whole{std::istreambuf_iterator<char>(in), {}};
+        for (int variant = 0; variant < 12; ++variant) {
+            auto text = whole;
+            if (variant == 0) text.clear();
+            else if (variant < 4) text.resize(whole.size() * static_cast<std::size_t>(variant) / 5);
+            else for (std::size_t i = static_cast<std::size_t>(variant) * 7; i < text.size(); i += 211) text[i] = static_cast<char>(text[i] + variant * 31);
+            auto path = bad;
+            path += fs::path(name).extension();
+            { std::ofstream(path, std::ios::binary) << text; }
+            if (const auto reader = MediaReader::open(path)) {
+                std::vector<float> buffer(4096);
+                std::size_t frames = 0;
+                while (const auto n = reader->read(buffer.data(), 2048)) {
+                    frames += n;
+                    REQUIRE(frames < 100'000'000);
+                }
+                reader->seek(3);
+                reader->read(buffer.data(), 2048);
+            }
+            convertToFlac(path, bad, go);
+            std::error_code ignored;
+            fs::remove(path, ignored);
+        }
+    }
+    CHECK(mediaCodec("missing.wma").empty());
+    CHECK(mediaCodec(kData / "six.wma") == "wmav2");
+    std::error_code ignored;
+    fs::remove(bad, ignored);
 }

@@ -10,7 +10,12 @@
 
 <div class="heading">
   <h1>Queue</h1>
-  {#if queue.length}<button class="button" onclick={() => session.clear()}>Clear</button>{/if}
+  {#if queue.length}
+    <div class="actions">
+      <button class="button" onclick={() => (session.menu = queue.map((e) => e.track))}>Save as playlist</button>
+      <button class="button" onclick={() => session.clear()}>Clear</button>
+    </div>
+  {/if}
 </div>
 
 <fieldset>
@@ -66,6 +71,12 @@
 {/if}
 
 <style>
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
   .heading {
     display: flex;
     justify-content: space-between;

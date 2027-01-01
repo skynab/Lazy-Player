@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <charconv>
 #include <chrono>
@@ -16,11 +17,14 @@
 #include <optional>
 #include <thread>
 
+#include "audio/media.h"
 #include "audio/player.h"
 #include "core/files.h"
+#include "core/playlist_file.h"
 #include "core/text.h"
 #include "server/access.h"
 #include "server/catalog.h"
+#include "server/converted.h"
 #include "server/discovery.h"
 #include "server/network.h"
 #include "server/web_assets.h"
@@ -47,6 +51,8 @@ std::string mimeType(const std::filesystem::path& path) {
     if (ext == ".flac") return "audio/flac";
     if (ext == ".mp3") return "audio/mpeg";
     if (ext == ".wav") return "audio/wav";
+    if (ext == ".m4a") return "audio/mp4";
+    if (ext == ".ogg" || ext == ".oga" || ext == ".opus") return "audio/ogg";
     return "application/octet-stream";
 }
 
@@ -75,6 +81,10 @@ json toJson(const AlbumSummary& a) {
 json toJson(const ArtistSummary& a) {
     return {{"id", a.id}, {"name", a.name}, {"albums", a.albums}, {"tracks", a.tracks}};
 }
+json toJson(const PlaylistSummary& p) {
+    return {{"id", p.id}, {"name", p.name}, {"tracks", p.tracks}, {"duration", static_cast<double>(p.durationMs) / 1000}};
+}
+json toJson(const PlaylistItem& i) { return {{"item", i.id}, {"track", toJson(i.track)}}; }
 json toJson(const GenreSummary& g) { return {{"id", g.id}, {"name", g.name}, {"albums", g.albums}}; }
 
 template <typename T>
@@ -105,6 +115,14 @@ std::optional<T> field(const json& body, const char* name) {
         if (!value.is_number()) return std::nullopt;
     }
     return value.template get<T>();
+}
+
+std::vector<std::int64_t> idList(const json& body, const char* name) {
+    std::vector<std::int64_t> ids;
+    if (body.is_object() && body.contains(name) && body[name].is_array())
+        for (const auto& id : body[name])
+            if (id.is_number_integer()) ids.push_back(id.get<std::int64_t>());
+    return ids;
 }
 
 constexpr std::array<const char*, 3> kRepeatNames = {"off", "all", "one"};
@@ -186,6 +204,10 @@ struct Server::Impl {
     mutable std::chrono::steady_clock::time_point addressesRead{};
 
     Access access;
+    ConvertedFiles converted;
+    // While another device plays, this computer should not go to sleep. It fetches a whole
+    // song in seconds, so this looks ahead to the end of the song.
+    std::atomic<std::chrono::steady_clock::rep> streamingUntil = 0;
 
     // Numbers the states that are sent, so that a browser can ignore one that arrives late.
     mutable std::mutex stateMutex;
@@ -200,7 +222,8 @@ struct Server::Impl {
     Impl(Player& p, Catalog& c, ServerOptions o) : Impl(p, c, o, readSharing(o.sharingFile)) {}
     Impl(Player& p, Catalog& c, ServerOptions o, SavedSharing saved)
         : player(p), catalog(c), options(std::move(o)), remembered(saved.on),
-          access(std::move(saved.devices), [this](const std::vector<Device>& devices) { save(devices); }) {
+          access(std::move(saved.devices), [this](const std::vector<Device>& devices) { save(devices); }),
+          converted(options.convertedFolder) {
         routes(local);
     }
 
@@ -335,6 +358,7 @@ struct Server::Impl {
               {"failedTitle", failed ? failed->title : ""}}},
             {"library",
              {{"version", scan.version},
+              {"lists", scan.lists},
               {"scanning", scan.running},
               {"done", scan.done},
               {"total", scan.total}}},
@@ -437,11 +461,7 @@ struct Server::Impl {
         if (action == "clear") {
             player.clear();
         } else if (action == "play" || action == "add") {
-            std::vector<std::int64_t> ids;
-            if (body.is_object() && body.contains("tracks") && body["tracks"].is_array())
-                for (const auto& id : body["tracks"])
-                    if (id.is_number_integer()) ids.push_back(id.get<std::int64_t>());
-            const auto tracks = catalog.tracks(ids);
+            const auto tracks = catalog.tracks(idList(body, "tracks"));
             auto start = field<std::size_t>(body, "start").value_or(0);
             auto items = queueItems(tracks, &start);
             if (items.empty()) return fail(res, 409, "None of these tracks can be played yet");
@@ -510,6 +530,120 @@ struct Server::Impl {
         sendFolders(res);
     }
 
+    void sendTrack(const httplib::Request& req, httplib::Response& res) {
+        const auto track = catalog.track(number(req.matches[1]));
+        auto path = track ? fromUtf8(track->path) : std::filesystem::path();
+        std::error_code error;
+        if (!track || !std::filesystem::is_regular_file(path, error))
+            return fail(res, 404, "That track is not available");
+        const auto ext = extension(path);
+        if (ext != ".mp3" && ext != ".flac" && ext != ".wav") {
+            // The browser says what else it can play, such as "aac,opus".
+            const auto codec = mimeType(path).starts_with("audio/") ? mediaCodec(path) : "";
+            const auto can = "," + req.get_param_value("can") + ",";
+            if (codec.empty() || can.find("," + codec + ",") == std::string::npos) path = converted.get(path);
+            if (path.empty()) return fail(res, 500, "That track could not be converted for this device");
+        }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(track->durationMs) +
+                           std::chrono::minutes(2);
+        streamingUntil = std::max(streamingUntil.load(), until.time_since_epoch().count());
+        res.set_header("Cache-Control", "no-store");
+        res.set_file_content(toUtf8(path), mimeType(path));
+    }
+
+    static std::string playlistName(const json& body) {
+        auto name = decodeUtf8(tidy(field<std::string>(body, "name").value_or("")));
+        name.resize(std::min<std::size_t>(name.size(), 100));
+        return encodeUtf8(name);
+    }
+
+    void changePlaylist(const httplib::Request& req, httplib::Response& res) {
+        const std::string action = req.matches[1];
+        const auto body = json::parse(req.body, nullptr, false);
+        const auto id = field<std::int64_t>(body, "id").value_or(0);
+        const auto item = field<std::int64_t>(body, "item").value_or(0);
+        const auto name = playlistName(body);
+        if (name.empty() && (action == "create" || action == "rename")) return fail(res, 400, "Enter a name");
+        if (action == "create") {
+            const auto made = catalog.changeLists([&](Library& l) {
+                const auto playlist = l.createPlaylist(name);
+                l.addToPlaylist(playlist, idList(body, "tracks"));
+                return playlist;
+            });
+            return send(res, {{"id", made}});
+        }
+        const bool ok = catalog.changeLists([&](Library& l) {
+            if (action == "rename") return l.renamePlaylist(id, name);
+            if (action == "delete") return l.deletePlaylist(id);
+            if (action == "add") return l.addToPlaylist(id, idList(body, "tracks"));
+            if (action == "remove") return l.removeFromPlaylist(id, item);
+            return l.moveInPlaylist(id, item, field<std::int64_t>(body, "before").value_or(0));
+        });
+        ok ? send(res, json::object()) : fail(res, 409, "The playlist has changed. Try again.");
+    }
+
+    void listRoutes(httplib::Server& http) {
+        http.Get("/api/playlists", [this](const auto&, auto& res) {
+            send(res, catalog.read([](const Library& l) { return toJson(l.playlists()); }));
+        });
+        http.Get(R"(/api/playlists/(\d+))", [this](const auto& req, auto& res) {
+            const auto id = number(req.matches[1]);
+            const auto body = catalog.read([&](const Library& l) {
+                const auto p = l.playlist(id);
+                return p ? json{{"playlist", toJson(*p)}, {"items", toJson(l.playlistItems(id))}} : json();
+            });
+            body.is_null() ? fail(res, 404, "That playlist no longer exists") : send(res, body);
+        });
+        http.Post("/api/playlists/(create|rename|delete|add|remove|move)",
+                  [this](const auto& req, auto& res) { changePlaylist(req, res); });
+        http.Get("/api/favourites", [this](const auto&, auto& res) {
+            send(res, catalog.read([](const Library& l) { return toJson(l.favourites()); }));
+        });
+        http.Post("/api/favourites", [this](const auto& req, auto& res) {
+            const auto body = json::parse(req.body, nullptr, false);
+            const auto on = field<bool>(body, "on");
+            const auto track = field<std::int64_t>(body, "track").value_or(0);
+            if (!on) return fail(res, 400, "The value must be true or false");
+            if (!catalog.changeLists([&](Library& l) { return l.setFavourite(track, *on); }))
+                return fail(res, 404, "Only music in the library can be a favourite");
+            send(res, json::object());
+        });
+    }
+
+    void importPlaylist(const httplib::Request& req, httplib::Response& res) {
+        const auto name = tidy(req.get_param_value("name"));
+        const auto entries = readM3u(req.body);
+        if (entries.empty()) return fail(res, 400, "No songs are listed in that file");
+        std::size_t found = 0;
+        const auto id = catalog.changeLists([&](Library& l) -> std::int64_t {
+            const auto library = l.trackPaths();
+            std::vector<std::string> paths;
+            for (const int i : matchPaths(entries, library))
+                if (i >= 0) paths.push_back(library[static_cast<std::size_t>(i)]);
+            const auto ids = l.trackIds(paths);
+            found = ids.size();
+            if (ids.empty()) return 0;
+            const auto playlist = l.createPlaylist(name.empty() ? "Imported playlist" : name.substr(0, 400));
+            l.addToPlaylist(playlist, ids);
+            return playlist;
+        });
+        if (!id) return fail(res, 404, "None of the songs in that file are in your library");
+        send(res, {{"id", id}, {"found", found}, {"missing", entries.size() - found}});
+    }
+
+    // Playlist files contain paths, which are only useful, and only shown, on this computer.
+    void exportPlaylist(const httplib::Request& req, httplib::Response& res) {
+        const auto id = number(req.matches[1]);
+        const auto text = catalog.read([&](const Library& l) {
+            if (!l.playlist(id)) return std::string();
+            std::vector<TrackSummary> tracks;
+            for (auto& item : l.playlistItems(id)) tracks.push_back(std::move(item.track));
+            return writeM3u(tracks);
+        });
+        if (text.empty()) return fail(res, 404, "That playlist no longer exists");
+        res.set_content(text, "audio/x-mpegurl; charset=utf-8");
+    }
+
     void libraryRoutes(httplib::Server& http) {
         http.Get("/api/albums", [this](const auto&, auto& res) {
             send(res, catalog.read([](const Library& l) { return toJson(l.albums()); }));
@@ -559,12 +693,7 @@ struct Server::Impl {
         });
         // httplib answers Range requests itself, which is what makes seeking work.
         http.Get(R"(/api/tracks/(-?\d+)/stream)", [this](const auto& req, auto& res) {
-            const auto track = catalog.track(number(req.matches[1]));
-            std::error_code error;
-            if (!track || !std::filesystem::is_regular_file(fromUtf8(track->path), error))
-                return fail(res, 404, "That track is not available");
-            res.set_header("Cache-Control", "no-store");
-            res.set_file_content(track->path, mimeType(fromUtf8(track->path)));
+            sendTrack(req, res);
         });
     }
 
@@ -574,6 +703,8 @@ struct Server::Impl {
         http.Get("/api/library", [this](const auto&, auto& res) { sendFolders(res); });
         http.Post("/api/library/(add|remove|scan)",
                   [this](const auto& req, auto& res) { changeFolders(req, res); });
+        http.Post("/api/playlist-file", [this](const auto& req, auto& res) { importPlaylist(req, res); });
+        http.Get(R"(/api/playlist-file/(\d+))", [this](const auto& req, auto& res) { exportPlaylist(req, res); });
         http.Post("/api/sharing/(on|off)", [this](const auto& req, auto& res) {
             setSharing(req.matches[1] == "on");
             sendState(true, res);
@@ -646,6 +777,7 @@ struct Server::Impl {
         http.Post("/api/queue/(play|add|remove|move|jump|clear)",
                   [this, isHost](const auto& req, auto& res) { changeQueue(req, res, isHost); });
         libraryRoutes(http);
+        listRoutes(http);
         if (isHost) hostRoutes(http);
 
         for (const auto& asset : webAssets()) {
@@ -678,6 +810,7 @@ void Server::stop() {
         impl_->stopping = true;
     }
     impl_->eventWake.notify_all();
+    impl_->converted.stop();
     // First the host's own port, so nothing can turn sharing on again.
     impl_->local.http.stop();
     if (impl_->local.thread.joinable()) impl_->local.thread.join();
@@ -685,6 +818,9 @@ void Server::stop() {
 }
 
 int Server::port() const { return impl_->local.port; }
+bool Server::streaming() const {
+    return std::chrono::steady_clock::now().time_since_epoch().count() < impl_->streamingUntil.load();
+}
 int Server::sharePort() const { return impl_->sharePort(); }
 std::string Server::pairingCode() const { return impl_->access.code(); }
 std::string Server::shareUrl() const {

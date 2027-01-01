@@ -36,10 +36,10 @@ jobs:
         with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
       - name: Install Linux packages
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
-      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build nasm pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: Install macOS packages
         if: runner.os == 'macOS'
-        run: command -v ninja || brew install ninja
+        run: brew install ninja pkgconf
       # Recent images do not all include vcpkg, so fetch the version vcpkg.json is pinned to.
       - name: Install vcpkg
         shell: bash

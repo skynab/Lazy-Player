@@ -14,6 +14,8 @@
 #include <string>
 #include <thread>
 
+#include "audio/media.h"
+
 namespace lazy {
 namespace {
 
@@ -21,11 +23,28 @@ constexpr std::size_t kChannels = 2;
 constexpr std::size_t kChunk = 2048;  // frames decoded at a time
 constexpr auto kIdleStop = std::chrono::seconds(3);
 
+std::u8string extension(const std::filesystem::path& file) {
+    auto ext = file.extension().u8string();
+    for (auto& c : ext)
+        if (c >= u8'A' && c <= u8'Z') c = static_cast<char8_t>(c + 32);
+    return ext;
+}
+
+// The formats miniaudio reads.
+bool isBuiltIn(const std::filesystem::path& file) {
+    const auto ext = extension(file);
+    return ext == u8".mp3" || ext == u8".flac" || ext == u8".wav";
+}
+
 // An open file, decoded to stereo floats at the file's own sample rate.
 class Decoder {
 public:
     static std::unique_ptr<Decoder> open(const std::filesystem::path& file) {
         std::unique_ptr<Decoder> d(new Decoder);
+        if (!isBuiltIn(file)) {
+            d->media_ = MediaReader::open(file);
+            return d->media_ ? std::move(d) : nullptr;
+        }
         const auto config = ma_decoder_config_init(ma_format_f32, kChannels, 0);
 #ifdef _WIN32
         // Wide characters, so names such as "Björk" and "坂本龍一" open correctly.
@@ -42,11 +61,13 @@ public:
     Decoder(const Decoder&) = delete;
     Decoder& operator=(const Decoder&) = delete;
 
-    std::uint32_t rate() const { return decoder_.outputSampleRate; }
+    std::uint32_t rate() const { return media_ ? media_->rate() : decoder_.outputSampleRate; }
     bool seek(double seconds) {
+        if (media_) return media_->seek(seconds);
         return ma_decoder_seek_to_pcm_frame(&decoder_, static_cast<ma_uint64>(seconds * rate())) == MA_SUCCESS;
     }
     std::size_t read(float* out, std::size_t frames) {
+        if (media_) return media_->read(out, frames);
         ma_uint64 count = 0;
         ma_decoder_read_pcm_frames(&decoder_, out, frames, &count);
         return static_cast<std::size_t>(count);
@@ -56,6 +77,7 @@ private:
     Decoder() = default;
     ma_decoder decoder_{};
     bool open_ = false;
+    std::unique_ptr<MediaReader> media_;  // used instead for other formats
 };
 
 // Converts sample rates. One converter keeps running across tracks of the same rate,
@@ -347,10 +369,8 @@ Player::~Player() {
 }
 
 bool Player::canPlay(const std::filesystem::path& file) {
-    auto ext = file.extension().u8string();
-    for (auto& c : ext)
-        if (c >= u8'A' && c <= u8'Z') c = static_cast<char8_t>(c + 32);
-    return ext == u8".mp3" || ext == u8".flac" || ext == u8".wav";
+    static constexpr std::array others{u8".m4a", u8".ogg", u8".oga", u8".opus", u8".wma", u8".aif", u8".aiff"};
+    return isBuiltIn(file) || std::ranges::find(others, extension(file)) != others.end();
 }
 
 void Player::setQueue(std::vector<QueueItem> items, std::size_t start, bool play, double position) {

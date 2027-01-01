@@ -7,7 +7,8 @@ Status: approved, using the web-based interface. See the [README](../README.md) 
 - Milestone 0 is built and works on Windows. Still to check: a real phone, macOS and Linux.
 - Milestone 1 is built. Still to check: a real music collection.
 - Milestone 2 is built and works on Windows. Still to check: everyday use. Browsing by folder is not done yet, and the "choose a folder" dialog exists only on Windows; other systems use a text box.
-- Milestone 3 is built and tested on one Windows PC. Still to check: a real phone, a second computer, and finding other computers over a real network. Keeping the host awake while it streams is not done; it moves to milestone 4.
+- Milestone 3 is built and tested on one Windows PC. Still to check: a real phone, a second computer, and finding other computers over a real network.
+- Milestone 4 is built and works on Windows. Media keys, the tray icon and keeping Linux awake are not done for other systems. The macOS parts have never been compiled.
 
 ## 1. Main design decision
 
@@ -84,7 +85,7 @@ Licences were checked on 31 December 2026 against each project's repository or w
 | Finding the host on the network | mjansson/mdns | Public domain |
 | Cover thumbnails | stb | Public domain or MIT † |
 | QR code for connecting a phone | Nayuki QR-Code-generator | MIT † |
-| Logging | spdlog | MIT † |
+| Noticing changed files | efsw | MIT |
 | Tests | doctest | MIT |
 | Interface (build tools only need Node) | Svelte, Vite, TypeScript | MIT; MIT; Apache 2.0 † |
 
@@ -113,6 +114,8 @@ Old CD collections often include WMA (Windows Media Player's former default) and
 | ALAC (.m4a) | FFmpeg | Original in Safari, converted elsewhere |
 | OGG Vorbis, Opus | FFmpeg | Original where supported, converted elsewhere |
 | WMA | FFmpeg | Converted |
+
+AIFF is handled like WMA.
 
 Conversion is to FLAC, which current major browsers play. The browser reports what it supports and the server decides. Converted tracks are cached with a size limit, so seeking works normally.
 
