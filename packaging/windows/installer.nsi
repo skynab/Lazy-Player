@@ -12,6 +12,8 @@ RequestExecutionLevel user
 !include WinVer.nsh
 
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LazyPlayer"
+!define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
+!define APPROVED "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 !define DATA "$LOCALAPPDATA\Lazy Player"
 !define APP "Lazy Player.exe"
 
@@ -72,7 +74,8 @@ Section
   !insertmacro CloseApp
   ; Removes the files of the version that is there now. The library is not touched.
   ${If} ${FileExists} "$INSTDIR\uninstall.exe"
-    ExecWait '"$INSTDIR\uninstall.exe" /S _?=$INSTDIR'
+    ; "/UPDATE" keeps "Start with Windows" as it is.
+    ExecWait '"$INSTDIR\uninstall.exe" /S /UPDATE _?=$INSTDIR'
   ${EndIf}
 
   SetOutPath "$INSTDIR"
@@ -106,6 +109,19 @@ Section "un.Lazy Player"
   RMDir "$INSTDIR"  ; only if it is empty
   Delete "$SMPROGRAMS\Lazy Player.lnk"
   DeleteRegKey HKCU "${KEY}"
+  ; "Start with Windows", if it was for this copy.
+  ReadRegStr $R0 HKCU "${RUN}" "Lazy Player"
+  StrCpy $R1 '"$INSTDIR\'
+  StrLen $R2 $R1
+  StrCpy $R0 $R0 $R2
+  ${GetParameters} $R3
+  ClearErrors
+  ${GetOptions} $R3 "/UPDATE" $R4
+  ${If} ${Errors}
+  ${AndIf} $R0 == $R1
+    DeleteRegValue HKCU "${RUN}" "Lazy Player"
+    DeleteRegValue HKCU "${APPROVED}" "Lazy Player"
+  ${EndIf}
 SectionEnd
 
 ; Not ticked unless the person asks. Music files are never touched.

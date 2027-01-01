@@ -5,6 +5,7 @@
 #include <iostream>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -88,6 +89,7 @@ void prepareWindowThread() {
 
 #ifndef _WIN32
 bool showRunningWindow(int) { return false; }
+bool isRunning(int) { return false; }
 bool quitRunningWindow(int) { return true; }
 #endif
 
@@ -96,6 +98,10 @@ void runWindow(const std::string& url, [[maybe_unused]] WindowControls controls)
     if (!hasWebView2())
         throw std::runtime_error("Microsoft's WebView2 Runtime is missing. Get the \"Evergreen Bootstrapper\" from "
                                  "https://developer.microsoft.com/microsoft-edge/webview2/ and then start Lazy Player again.");
+#endif
+#ifdef _WIN32
+    std::optional<KeepHidden> hidden;
+    if (controls.startHidden) hidden.emplace();
 #endif
     webview::webview window(false, nullptr);
     window.set_title("Lazy Player");
@@ -111,6 +117,7 @@ void runWindow(const std::string& url, [[maybe_unused]] WindowControls controls)
             window.resolve(id, 0, nlohmann::json(path).dump());
         });
     }, nullptr);
+    hidden.reset();  // from here on, opening it from the tray shows it
     std::unique_ptr<SystemControls> system;
     if (const auto handle = window.window(); handle.ok())
         system = std::make_unique<SystemControls>(static_cast<HWND>(handle.value()), std::move(controls));

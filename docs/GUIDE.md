@@ -69,6 +69,8 @@ On the **Queue** page, choose where the sound comes out: the device in your hand
 
 On Windows, closing the window while sharing is on leaves Lazy Player running beside the clock, so that others can keep listening. Right-click its icon and choose **Quit** to stop it.
 
+To have your music ready whenever the computer is on, tick **Start Lazy Player when I sign in to Windows** on the **Other devices** page. It then opens beside the clock, without a window. Click its icon to open it.
+
 ### If a device cannot connect
 
 - Both must be on the same network. Guest networks and mobile data do not work.

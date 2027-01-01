@@ -109,7 +109,7 @@ if(WIN32)
 endif()
 
 set(APP_SOURCES src/app/main.cpp src/app/awake.cpp src/app/scan_command.cpp src/app/session.cpp
-  src/desktop/window.cpp)
+  src/desktop/startup.cpp src/desktop/window.cpp)
 if(WIN32)
   list(APPEND APP_SOURCES src/desktop/system_windows.cpp)
 endif()
@@ -139,11 +139,13 @@ endif()
 # --- Tests ----------------------------------------------------------------------
 enable_testing()
 add_executable(lazy_tests tests/main.cpp tests/library_test.cpp tests/organise_test.cpp
-  tests/player_test.cpp tests/queue_test.cpp tests/server_test.cpp src/app/session.cpp)
+  tests/player_test.cpp tests/queue_test.cpp tests/server_test.cpp tests/startup_test.cpp src/app/session.cpp src/desktop/startup.cpp)
 target_compile_definitions(lazy_tests PRIVATE TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data")
 target_link_libraries(lazy_tests PRIVATE lazy_core lazy_server miniaudio_impl SQLiteCpp TagLib::tag doctest::doctest httplib::httplib
   nlohmann_json::nlohmann_json)
 # Separate processes, so "ctest -j" can run them at the same time.
+# Changes what this computer starts at sign-in, so it only runs when LAZY_TEST_STARTUP is set, as on GitHub.
+add_test(NAME startup COMMAND lazy_tests --source-file=*startup_test.cpp)
 add_test(NAME library COMMAND lazy_tests --source-file=*library_test.cpp)
 add_test(NAME organise COMMAND lazy_tests --source-file=*organise_test.cpp)
 add_test(NAME player COMMAND lazy_tests --source-file=*player_test.cpp)

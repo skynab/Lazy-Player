@@ -263,9 +263,9 @@ TEST_CASE("only the host can see or change music folders and sharing") {
     Fixture f(false);
     const auto headers = f.pair();
     CHECK(f.client.Get("/api/albums", headers)->status == 200);
-    for (const char* path : {"/api/library", "/api/sharing/qr", "/api/hosts", "/api/covers"})
+    for (const char* path : {"/api/library", "/api/sharing/qr", "/api/hosts", "/api/covers", "/api/startup"})
         CHECK(f.client.Get(path, headers)->status == 404);
-    for (const char* path : {"covers/1", "covers/1/remove", "history/clear", "playlist-file", "library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove"})
+    for (const char* path : {"startup", "covers/1", "covers/1/remove", "history/clear", "playlist-file", "library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove"})
         CHECK(f.client.Post("/api/" + std::string(path), headers, R"({"path":"/"})", "application/json")->status == 404);
 }
 
@@ -553,6 +553,29 @@ TEST_CASE("new music is noticed without asking") {
     { std::ofstream(f.folder.path / "music/notes.txt") << "not music"; }
     std::this_thread::sleep_for(std::chrono::milliseconds(4000));
     CHECK(f.catalog.status().version == version);  // and a scan does not set off another
+}
+
+TEST_CASE("starting with the system is off until the host asks for it") {
+    Fixture f(true);
+    CHECK(f.get("/api/startup") == json{{"possible", false}, {"on", false}});
+    CHECK(f.post("/api/startup", {{"on", true}}) == 400);
+
+    bool on = false, allowed = true;
+    auto options = f.options(false);
+    options.startsWithSystem = [&] { return on; };
+    options.setStartWithSystem = [&](bool value) { return allowed && (on = value, true); };
+    Server server(f.player, f.catalog, options);
+    REQUIRE(server.start());
+    httplib::Client client("127.0.0.1", server.port());
+    const auto post = [&](const char* body) { return client.Post("/api/startup", body, "application/json"); };
+    CHECK(json::parse(client.Get("/api/startup")->body) == json{{"possible", true}, {"on", false}});
+    CHECK(json::parse(post(R"({"on":true})")->body)["on"] == true);
+    CHECK(on);
+    CHECK(post("{}")->status == 400);
+    CHECK(json::parse(post(R"({"on":false})")->body)["on"] == false);
+    allowed = false;
+    CHECK(post(R"({"on":true})")->status == 500);
+    CHECK_FALSE(on);
 }
 
 TEST_CASE("bad folders are refused") {

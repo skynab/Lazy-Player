@@ -30,6 +30,42 @@ void bringForward(HWND window) {
 
 }  // namespace
 
+namespace {
+
+constexpr UINT_PTR kHiddenId = 2;
+thread_local HWND hiddenWindow = nullptr;
+
+// Takes "show" out of every change to the window.
+LRESULT CALLBACK refuseToShow(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    if (message == WM_WINDOWPOSCHANGING) {
+        auto& change = *reinterpret_cast<WINDOWPOS*>(l);
+        if (change.flags & SWP_SHOWWINDOW) change.flags = (change.flags & ~SWP_SHOWWINDOW) | SWP_NOACTIVATE | SWP_NOZORDER;
+    }
+    return DefSubclassProc(window, message, w, l);
+}
+
+LRESULT CALLBACK noticeWindows(int code, WPARAM w, LPARAM l) {
+    if (code == HCBT_CREATEWND && !hiddenWindow) {
+        const auto window = reinterpret_cast<HWND>(w);
+        wchar_t name[16] = {};
+        if (GetClassNameW(window, name, ARRAYSIZE(name)) && wcscmp(name, L"webview") == 0) {
+            hiddenWindow = window;
+            SetWindowSubclass(window, refuseToShow, kHiddenId, 0);
+        }
+    }
+    return CallNextHookEx(nullptr, code, w, l);
+}
+
+}  // namespace
+
+KeepHidden::KeepHidden() : hook_(SetWindowsHookExW(WH_CBT, noticeWindows, nullptr, GetCurrentThreadId())) {}
+
+KeepHidden::~KeepHidden() {
+    if (hook_) UnhookWindowsHookEx(hook_);
+    if (hiddenWindow) RemoveWindowSubclass(hiddenWindow, refuseToShow, kHiddenId);
+    hiddenWindow = nullptr;
+}
+
 struct SystemControls::Impl {
     HWND window;
     WindowControls controls;
@@ -234,6 +270,8 @@ static HWND findWindow(int port) {
     }, reinterpret_cast<LPARAM>(&search));
     return search.found;
 }
+
+bool isRunning(int port) { return findWindow(port) != nullptr; }
 
 bool showRunningWindow(int port) {
     const HWND window = findWindow(port);

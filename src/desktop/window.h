@@ -18,6 +18,7 @@ struct WindowControls {
     std::function<NowPlaying()> now;
     std::function<void()> play, pause, next, previous;
     std::function<bool()> keepRunning;  // true if closing the window should leave the program in the tray
+    bool startHidden = false;  // open in the tray, without a window; Windows only
     int port = 0;  // tells copies of the program apart
 };
 
@@ -35,6 +36,8 @@ void showError(const std::string& message);
 
 // Brings forward the window of a copy that is already running. Returns false if there is none.
 bool showRunningWindow(int port);
+
+bool isRunning(int port);
 
 // Asks such a copy to end, and waits for it. Returns false if it is still running after ten
 // seconds. The Windows installer uses this.

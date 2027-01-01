@@ -11,6 +11,7 @@ Status: approved, using the web-based interface. See the [README](../README.md) 
 - Milestone 4 is built and works on Windows. Media keys, the tray icon and keeping Linux awake are not done for other systems.
 - Everything in the version 1 list below is now built.
 - Milestone 5: packages for all three systems are built, installed and started by GitHub Actions; the Windows one was also tried by hand. Still to do before version 1.0: try each package on a clean computer, and decide whether to pay for signing.
+- On Windows the app can start at sign-in, hidden in the tray. Off unless asked for.
 - Milestone 6 has begun: even volume, lyrics, listening history and looking up missing covers are built.
 
 ## 1. Main design decision

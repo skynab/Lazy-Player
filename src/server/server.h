@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -15,6 +16,9 @@ struct ServerOptions {
     std::filesystem::path sharingFile;  // remembers paired devices and the sharing switch; "" for nowhere
     std::filesystem::path convertedFolder;  // for copies of tracks that browsers cannot play
     std::string shareAddress = "0.0.0.0";  // where other devices connect; tests stay on this computer
+    // Reading and changing "start with Windows". Empty where that is not possible.
+    std::function<bool()> startsWithSystem;
+    std::function<bool(bool)> setStartWithSystem;
     bool announce = true;  // let other copies of Lazy Player find this one while sharing
 };
 

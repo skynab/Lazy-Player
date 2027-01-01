@@ -62,6 +62,7 @@ jobs:
           set "KEEP=%VCPKG_ROOT%"
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
           set "VCPKG_ROOT=%KEEP%"
+          set LAZY_TEST_STARTUP=1
           cmake --preset release && cmake --build --preset release && ctest --preset release -j 4 && node tools/dependencies.mjs --check --installed build/release
       - name: Build and test
         if: runner.os != 'Windows'
@@ -74,9 +75,20 @@ jobs:
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
           cmake --build --preset release --target installer && cmake --build --preset release --target package || exit /b 1
-          for %%f in (build\release\packages\*-setup.exe) do start /wait "" "%%f" /S
-          "%LOCALAPPDATA%\Programs\Lazy Player\lazyplayer.exe" --version || exit /b 1
-          start /wait "" "%LOCALAPPDATA%\Programs\Lazy Player\uninstall.exe" /S
+          for %%f in (build\release\packages\*-setup.exe) do set "SETUP=%%f"
+          set "APP=%LOCALAPPDATA%\Programs\Lazy Player"
+          set "RUN=HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+          start /wait "" "%SETUP%" /S
+          "%APP%\lazyplayer.exe" --version || exit /b 1
+          reg query "%RUN%" /v "Lazy Player" >nul 2>&1 && echo Start with Windows is on without being asked && exit /b 1
+          reg add "%RUN%" /v "Lazy Player" /d "\"%APP%\Lazy Player.exe\" --tray" /f || exit /b 1
+          start /wait "" "%SETUP%" /S
+          reg query "%RUN%" /v "Lazy Player" || (echo An update lost the setting && exit /b 1)
+          start /wait "" "%APP%\uninstall.exe" /S
+          powershell -Command "Start-Sleep 8"
+          reg query "%RUN%" /v "Lazy Player" >nul 2>&1 && echo Uninstalling left the setting behind && exit /b 1
+          if exist "%APP%\lazyplayer.exe" exit /b 1
+          exit /b 0
       - name: Make and try the Linux package
         if: runner.os == 'Linux'
         run: |

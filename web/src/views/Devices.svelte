@@ -15,6 +15,15 @@
     busy = false;
   }
 
+  let startup = $state.raw({ possible: false, on: false });
+  void get<typeof startup>('startup').then((r) => (startup = r), () => {});
+  async function setStartup(event: Event) {
+    const box = event.currentTarget as HTMLInputElement;
+    const result = await session.attempt(() => post<typeof startup>('startup', { on: box.checked }));
+    if (result) startup = result;
+    else box.checked = startup.on;
+  }
+
   async function look() {
     looking = true;
     hosts = (await session.attempt(() => get<{ name: string; url: string }[]>('hosts'))) ?? null;
@@ -83,6 +92,15 @@
     <p class="muted">A removed device must be paired again. The pairing code changes too.</p>
   {/if}
 
+  {#if startup.possible}
+    <h2>Start with Windows</h2>
+    <label class="check">
+      <input type="checkbox" checked={startup.on} onchange={setStartup} />
+      Start Lazy Player when I sign in to Windows
+    </label>
+    <p class="muted">It opens in the tray beside the clock, without a window. Useful if other devices play music from this computer.</p>
+  {/if}
+
   <h2>Play from another computer</h2>
   <p>If Lazy Player is sharing music on another computer, you can open it here.</p>
   <button class="button" disabled={looking} onclick={look}>{looking ? 'Looking…' : 'Look for other computers'}</button>
@@ -134,6 +152,18 @@
   .code {
     letter-spacing: 0.12em;
     font-family: ui-monospace, monospace;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+  }
+  .check input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: var(--accent);
   }
   .problem,
   .danger {

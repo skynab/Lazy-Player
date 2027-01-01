@@ -17,6 +17,7 @@
 #include "app/session.h"
 #include "audio/player.h"
 #include "core/files.h"
+#include "desktop/startup.h"
 #include "desktop/window.h"
 #include "server/catalog.h"
 #include "server/server.h"
@@ -34,6 +35,7 @@ constexpr const char* kHelp =
     "  --port N     use port N, and the next one for other devices (default 7780)\n"
     "  --data FOLDER  keep the library in FOLDER\n"
 #ifdef _WIN32
+    "  --tray       start in the tray, without opening the window\n"
     "  --quit       close the copy that is already running\n"
 #endif
     "  --version    show the version\n"
@@ -91,7 +93,7 @@ int run(const std::vector<std::filesystem::path>& args) {
 
     lazy::ServerOptions options;
     std::filesystem::path track, data;
-    bool headless = false, quitOther = false;
+    bool headless = false, quitOther = false, tray = false;
 
     for (std::size_t i = 0; i < args.size(); ++i) {
         const auto& arg = args[i];
@@ -103,6 +105,8 @@ int run(const std::vector<std::filesystem::path>& args) {
             return 0;
         } else if (arg == "--share") {
             options.share = true;
+        } else if (arg == "--tray") {
+            tray = true;
         } else if (arg == "--quit") {
             quitOther = true;
         } else if (arg == "--headless") {
@@ -137,6 +141,11 @@ int run(const std::vector<std::filesystem::path>& args) {
         lazy::hideOwnConsole();
         lazy::prepareWindowThread();
     }
+    // Windows would start it without these options, so the setting is not offered with them.
+    if (!headless && data.empty() && options.port == lazy::ServerOptions{}.port && lazy::canStartWithSystem()) {
+        options.startsWithSystem = lazy::startsWithSystem;
+        options.setStartWithSystem = lazy::setStartWithSystem;
+    }
     if (data.empty()) data = lazy::defaultDataFolder();
     lazy::Catalog catalog(data);
     lazy::Player player;
@@ -156,7 +165,10 @@ int run(const std::vector<std::filesystem::path>& args) {
     lazy::Server server(player, catalog, options);
     if (!server.start()) {
         // Started twice: show the window that is already open, perhaps hidden in the tray.
-        if (!headless && track.empty() && lazy::showRunningWindow(options.port)) return 0;
+        if (!headless && track.empty()) {
+            if (tray && lazy::isRunning(options.port)) return 0;  // and do not disturb anyone at sign-in
+            if (lazy::showRunningWindow(options.port)) return 0;
+        }
         return complain("Port " + std::to_string(options.port) +
                         " is in use. Lazy Player may already be running; if not, choose another with --port.");
     }
@@ -190,6 +202,7 @@ int run(const std::vector<std::filesystem::path>& args) {
         try {
             lazy::WindowControls controls;
             controls.port = server.port();
+            controls.startHidden = tray;
             controls.now = [&] {
                 const auto s = player.state();
                 const auto t = s.key ? catalog.track(s.track) : std::nullopt;

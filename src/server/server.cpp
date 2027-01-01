@@ -653,6 +653,11 @@ struct Server::Impl {
         });
     }
 
+    void sendStartup(httplib::Response& res) const {
+        send(res, {{"possible", static_cast<bool>(options.startsWithSystem)},
+                   {"on", options.startsWithSystem && options.startsWithSystem()}});
+    }
+
     void importPlaylist(const httplib::Request& req, httplib::Response& res) {
         const auto name = tidy(req.get_param_value("name"));
         const auto entries = readM3u(req.body);
@@ -757,6 +762,13 @@ struct Server::Impl {
         http.Get("/api/library", [this](const auto&, auto& res) { sendFolders(res); });
         http.Post("/api/library/(add|remove|scan)",
                   [this](const auto& req, auto& res) { changeFolders(req, res); });
+        http.Get("/api/startup", [this](const auto&, auto& res) { sendStartup(res); });
+        http.Post("/api/startup", [this](const auto& req, auto& res) {
+            const auto on = field<bool>(json::parse(req.body, nullptr, false), "on");
+            if (!on || !options.setStartWithSystem) return fail(res, 400, "This cannot be changed here");
+            if (!options.setStartWithSystem(*on)) return fail(res, 500, "Windows did not allow the change");
+            sendStartup(res);
+        });
         http.Get("/api/covers", [this](const auto&, auto& res) {
             send(res, catalog.read([](const Library& l) {
                 return json{{"missing", toJson(l.albumsWithoutCover())}, {"found", toJson(l.albumsWithFoundCover())}};

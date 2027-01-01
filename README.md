@@ -60,12 +60,13 @@ You can also open a single file: `lazyplayer "path/to/song.flac"`, or drag it on
 |---|---|
 | `--share` | Lets other devices connect, for this run only |
 | `--headless` | Runs without a window |
+| `--tray` | Starts in the tray, without opening the window (Windows) |
 | `--port N` | Uses port N for this computer and N+1 for other devices (default 7780 and 7781) |
 | `--data FOLDER` | Keeps the library in another folder |
 
 ### On Windows
 
-The keyboard's media keys work, and a tray icon has play, pause, next and quit. While sharing is on, closing the window leaves Lazy Player running in the tray so that other devices can keep playing. These are not available on macOS and Linux yet.
+The app can start by itself when you sign in; this is off unless you turn it on under "Other devices". The keyboard's media keys work, and a tray icon has play, pause, next and quit. While sharing is on, closing the window leaves Lazy Player running in the tray so that other devices can keep playing. These are not available on macOS and Linux yet.
 
 ### Playlists
 
