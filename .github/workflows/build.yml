@@ -1,0 +1,67 @@
+name: build
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: node tools/dependencies.mjs --check
+      - run: npm ci
+        working-directory: web
+      - run: npm run check
+        working-directory: web
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: Install Ninja
+        if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      # Recent images do not all include vcpkg, so fetch the version vcpkg.json is pinned to.
+      - name: Install vcpkg
+        shell: bash
+        run: |
+          commit=$(node -p "require('./vcpkg.json')['builtin-baseline']")
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$commit"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cmd //c "$(cygpath -w "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat")" -disableMetrics
+            echo "VCPKG_ROOT=$(cygpath -m "$RUNNER_TEMP/vcpkg")" >> "$GITHUB_ENV"
+          else
+            "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+            echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          fi
+      - name: Build and test (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "KEEP=%VCPKG_ROOT%"
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+          set "VCPKG_ROOT=%KEEP%"
+          cmake --preset release && cmake --build --preset release && ctest --preset release -j 4
+      - name: Build and test
+        if: runner.os != 'Windows'
+        run: cmake --preset release && cmake --build --preset release && ctest --preset release -j 4

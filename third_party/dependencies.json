@@ -1,0 +1,19 @@
+{
+  "dependencies": [
+    {"name": "cpp-httplib", "version": "0.73.0", "licence": "MIT", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/yhirose/cpp-httplib", "purpose": "Web server for the interface and streaming"},
+    {"name": "miniaudio", "version": "0.11.26", "licence": "Unlicense OR MIT-0", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/mackron/miniaudio", "purpose": "Audio output and MP3, FLAC and WAV decoding"},
+    {"name": "nlohmann-json", "version": "3.12.0", "licence": "MIT", "kind": "shipped", "source": "vcpkg", "url": "https://github.com/nlohmann/json", "purpose": "JSON"},
+    {"name": "webview", "version": "0.12.0", "licence": "MIT", "kind": "shipped", "source": "cmake", "url": "https://github.com/webview/webview", "purpose": "Desktop window"},
+    {"name": "svelte", "version": "5.64.0", "licence": "MIT", "kind": "shipped", "source": "npm", "url": "https://github.com/sveltejs/svelte", "purpose": "Web interface"},
+    {"name": "esm-env", "version": "1.2.2", "licence": "MIT", "kind": "shipped", "source": "npm", "url": "https://github.com/benmccann/esm-env", "purpose": "Used by Svelte"},
+    {"name": "webview2-sdk", "version": "1.0.1150.38", "licence": "BSD-3-Clause", "kind": "shipped", "source": "cmake", "url": "https://www.nuget.org/packages/Microsoft.Web.WebView2", "purpose": "Connects the Windows version to WebView2"},
+    {"name": "WebView2 Runtime", "version": "system version", "licence": "Microsoft software licence", "kind": "system", "source": "system", "url": "https://developer.microsoft.com/microsoft-edge/webview2/", "purpose": "Shows the interface on Windows"},
+    {"name": "WebKit", "version": "system version", "licence": "LGPL-2.1-or-later and BSD-2-Clause", "kind": "system", "source": "system", "url": "https://webkit.org/", "purpose": "Shows the interface on macOS and, as WebKitGTK, on Linux"},
+    {"name": "GTK", "version": "system version", "licence": "LGPL-2.1-or-later", "kind": "system", "source": "system", "url": "https://www.gtk.org/", "purpose": "Desktop window on Linux"},
+    {"name": "doctest", "version": "2.5.3", "licence": "MIT", "kind": "build", "source": "vcpkg", "url": "https://github.com/doctest/doctest", "purpose": "C++ tests"},
+    {"name": "vite", "version": "8.4.6", "licence": "MIT", "kind": "build", "source": "npm", "url": "https://github.com/vitejs/vite", "purpose": "Builds the web interface"},
+    {"name": "@sveltejs/vite-plugin-svelte", "version": "7.4.0", "licence": "MIT", "kind": "build", "source": "npm", "url": "https://github.com/sveltejs/vite-plugin-svelte", "purpose": "Svelte support for Vite"},
+    {"name": "svelte-check", "version": "4.8.2", "licence": "MIT", "kind": "build", "source": "npm", "url": "https://github.com/sveltejs/language-tools", "purpose": "Checks the interface code"},
+    {"name": "typescript", "version": "6.0.3", "licence": "Apache-2.0", "kind": "build", "source": "npm", "url": "https://github.com/microsoft/TypeScript", "purpose": "Checks the interface code"}
+  ]
+}
