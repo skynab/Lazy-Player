@@ -15,6 +15,8 @@
 #include <wrl/client.h>
 
 #include "desktop/system_windows.h"
+#else
+#include "desktop/media_keys.h"
 #endif
 
 namespace lazy {
@@ -93,7 +95,7 @@ bool isRunning(int) { return false; }
 bool quitRunningWindow(int) { return true; }
 #endif
 
-void runWindow(const std::string& url, [[maybe_unused]] WindowControls controls) {
+void runWindow(const std::string& url, WindowControls controls) {
 #ifdef _WIN32
     if (!hasWebView2())
         throw std::runtime_error("Microsoft's WebView2 Runtime is missing. Get the \"Evergreen Bootstrapper\" from "
@@ -121,6 +123,12 @@ void runWindow(const std::string& url, [[maybe_unused]] WindowControls controls)
     std::unique_ptr<SystemControls> system;
     if (const auto handle = window.window(); handle.ok())
         system = std::make_unique<SystemControls>(static_cast<HWND>(handle.value()), std::move(controls));
+#else
+    const MediaKeys keys(std::move(controls), [&] {
+#ifdef __linux__
+        if (const auto handle = window.window(); handle.ok()) gtk_window_present(GTK_WINDOW(handle.value()));
+#endif
+    });
 #endif
     window.navigate(url);
     window.run();

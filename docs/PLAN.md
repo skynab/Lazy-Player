@@ -8,7 +8,7 @@ Status: approved, using the web-based interface. See the [README](../README.md) 
 - Milestone 1 is built. Still to check: a real music collection.
 - Milestone 2 is built and works on Windows. Still to check: everyday use. The "choose a folder" dialog exists only on Windows; other systems use a text box.
 - Milestone 3 is built and tested on one Windows PC. Still to check: a real phone, a second computer, and finding other computers over a real network.
-- Milestone 4 is built and works on Windows. Media keys, the tray icon and keeping Linux awake are not done for other systems.
+- Milestone 4 is built and works on Windows. Media keys are also written for macOS and Linux, but still have to be tried on a real Mac and a Linux desktop. The tray icon and keeping Linux awake are not done for other systems.
 - Everything in the version 1 list below is now built.
 - Milestone 5: packages for all three systems are built, installed and started by GitHub Actions; the Windows one was also tried by hand. Still to do before version 1.0: try each package on a clean computer, and decide whether to pay for signing.
 - On Windows the app can start at sign-in, hidden in the tray. Off unless asked for.

@@ -207,7 +207,10 @@ int run(const std::vector<std::filesystem::path>& args) {
             controls.now = [&] {
                 const auto s = player.state();
                 const auto t = s.key ? catalog.track(s.track) : std::nullopt;
-                lazy::NowPlaying now{t.has_value(), s.playing, {}, {}, {}, {}};
+                lazy::NowPlaying now;
+                now.loaded = t.has_value();
+                now.playing = s.playing;
+                now.key = s.key;
                 if (!t) return now;
                 now.title = t->title;
                 now.artist = t->artist;

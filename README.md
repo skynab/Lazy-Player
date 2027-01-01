@@ -14,6 +14,7 @@ The [guide](docs/GUIDE.md) explains how to install and use it. The [plan](docs/P
 - notice new music by itself
 - browse by album, artist, genre, year or folder, search everything, and remember the queue for next time
 - speak English or Japanese, with room for other languages
+- follow the keyboard's media keys, and show the song in the system's own media controls
 - play on other computers and phones in the house, in their browser, or use them as a remote control
 
 Copy-protected WMA and M4P files appear in the library but cannot be played.
@@ -76,7 +77,7 @@ You can also open a single file: `lazyplayer "path/to/song.flac"`, or drag it on
 
 ### On Windows
 
-The app can start by itself when you sign in; this is off unless you turn it on under "Other devices". The keyboard's media keys work, and a tray icon has play, pause, next and quit. While sharing is on, closing the window leaves Lazy Player running in the tray so that other devices can keep playing. These are not available on macOS and Linux yet.
+The app can start by itself when you sign in; this is off unless you turn it on under "Other devices". A tray icon has play, pause, next and quit. While sharing is on, closing the window leaves Lazy Player running in the tray so that other devices can keep playing. These are not available on macOS and Linux yet.
 
 ### Playlists
 

@@ -36,7 +36,7 @@ Lazy Player uses your browser's language if it has it, and English if not. To ch
 
 - Click a song to play it and the songs after it. **Next** plays a song after the current one; **Add** puts it at the end of the queue.
 - The heart marks a favourite. The **…** button has more, such as adding the song to a playlist.
-- The space bar plays and pauses. On Windows, so do the media keys on your keyboard.
+- The space bar plays and pauses. So do the media keys on your keyboard, which also work while another window is in front.
 - The queue and your place in it are kept when you close Lazy Player.
 
 Lazy Player plays MP3, FLAC, WAV, AIFF, M4A (AAC and Apple Lossless), Ogg, Opus and WMA. It cannot play copy-protected files, such as songs bought long ago from iTunes or Windows Media shops.

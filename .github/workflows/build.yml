@@ -38,7 +38,7 @@ jobs:
         with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
       - name: Install Linux packages
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build nasm pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+        run: sudo apt-get update && sudo apt-get install -y ninja-build nasm pkg-config dbus-daemon libgtk-4-dev libwebkitgtk-6.0-dev
       - name: Install macOS packages
         if: runner.os == 'macOS'
         run: brew install ninja pkgconf

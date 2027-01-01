@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -10,6 +11,7 @@ struct NowPlaying {
     bool playing = false;
     std::string title, artist, album;
     std::string coverUrl;  // "" if there is none
+    std::uint64_t key = 0;  // the queue item, which tells the same song played twice apart
     bool operator==(const NowPlaying&) const = default;
 };
 
