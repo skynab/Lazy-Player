@@ -27,4 +27,7 @@ FileTags readTags(const std::filesystem::path& path);
 // The embedded front cover, or the first picture if none is marked as the front.
 std::optional<std::string> readPicture(const std::filesystem::path& path);
 
+// The words of the song, if the file contains them.
+std::string readLyricsTag(const std::filesystem::path& path);
+
 }  // namespace lazy

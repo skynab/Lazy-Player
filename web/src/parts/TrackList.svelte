@@ -5,8 +5,12 @@
   import Icon from './Icon.svelte';
 
   // "album" shows track numbers; "mixed" shows the album of each track instead.
-  let { tracks, kind, albumArtist = '' }: { tracks: Track[]; kind: 'album' | 'mixed'; albumArtist?: string } =
-    $props();
+  let {
+    tracks,
+    kind,
+    albumArtist = '',
+    notes = {}, // shown instead of the length, by track id
+  }: { tracks: Track[]; kind: 'album' | 'mixed'; albumArtist?: string; notes?: Record<number, string> } = $props();
   const discs = $derived(new Set(tracks.map((t) => t.disc || 1)).size > 1);
 </script>
 
@@ -28,7 +32,7 @@
             <span class="sub">{track.artist}</span>
           {/if}
         </span>
-        <span class="time">{time(track.duration)}</span>
+        <span class="time">{notes[track.id] ?? time(track.duration)}</span>
       </button>
       {#if track.playable}
         {#if track.id > 0}

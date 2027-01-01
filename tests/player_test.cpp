@@ -13,6 +13,7 @@
 #include <string>
 #include <thread>
 
+#include "audio/loudness.h"
 #include "audio/media.h"
 #include "audio/player.h"
 
@@ -390,4 +391,67 @@ TEST_CASE("damaged and empty files fail without a crash") {
     CHECK(mediaCodec(kData / "six.wma") == "wmav2");
     std::error_code ignored;
     fs::remove(bad, ignored);
+}
+
+TEST_CASE("measures how loud a file is") {
+    const std::atomic<bool> go = false, stop = true;
+    // A 441 Hz tone at 0.488 of full scale in both channels. K-weighting changes this pitch little.
+    for (const char* name : {"gap-a.flac", "gap-a.mp3", "gap-a.m4a"}) {
+        CAPTURE(name);
+        const auto l = measureLoudness(kData / name, go);
+        REQUIRE(l);
+        CHECK(l->lufs == doctest::Approx(-6.9).epsilon(0.08));
+        CHECK(l->peak == doctest::Approx(0.488).epsilon(0.1));
+    }
+    CHECK_FALSE(measureLoudness(kData / "gap-a.flac", stop));
+    CHECK_FALSE(measureLoudness(kData / "missing.flac", go));
+    CHECK(levelFor({-18, 0.9}) == doctest::Approx(1));
+    CHECK(levelFor({-8, 1}) == doctest::Approx(0.316).epsilon(0.01));
+    CHECK(levelFor({-30, 0.1}) == doctest::Approx(3.98).epsilon(0.01));
+    CHECK(levelFor({-30, 0.5}) == doctest::Approx(2));  // more would distort
+    CHECK(levelFor({-70, 0.001}) < 4.1f);
+}
+
+TEST_CASE("each track is played at its own level, without a click") {
+    Player player(Player::NoDevice{44100});
+    player.setLevels([](std::int64_t track) { return track == 1 ? 0.5f : 0.25f; });
+    player.setQueue(files({"gap-a.flac", "gap-b.flac"}), 0, true);
+    const auto sound = renderAll(player);
+    REQUIRE(sound.size() == 88200 * 2);
+    const auto loudest = [&](std::size_t from, std::size_t to) {
+        float out = 0;
+        for (std::size_t i = from * 2; i < to * 2; ++i) out = std::max(out, std::abs(sound[i]));
+        return out;
+    };
+    CHECK(loudest(10000, 40000) == doctest::Approx(0.244).epsilon(0.02));
+    CHECK(loudest(50000, 80000) == doctest::Approx(0.122).epsilon(0.02));
+    CHECK(unevenness(sound, 441, 44100, 1000, 87000) < 0.002);
+
+    player.setQueue(files({"tone.flac"}), 0, true);
+    player.render(44100);
+    player.setLevels({});
+    player.render(2000);  // the change fades in
+    const auto after = player.render(4410);
+    CHECK(std::ranges::max(after) == doctest::Approx(0.0884).epsilon(0.02));  // as in the file
+}
+
+TEST_CASE("a track counts as played after half of it") {
+    Player player(Player::NoDevice{48000});
+    auto items = files({"gap-a.flac", "gap-b.flac"});
+    for (auto& item : items) item.duration = 1;
+    player.setQueue(items, 0, true);
+    player.render(48000 * 4 / 10);
+    CHECK(player.takePlayed().empty());
+    player.seek(0);  // listening again to the same part still counts as listening
+    player.render(48000 * 2 / 10);
+    CHECK(player.takePlayed() == std::vector<std::int64_t>{1});
+    player.render(48000 * 1 / 10);
+    CHECK(player.takePlayed().empty());  // only once
+    renderAll(player);
+    CHECK(player.takePlayed() == std::vector<std::int64_t>{2});
+    player.play();
+    player.render(48000 * 4 / 10);
+    player.next();
+    player.render(48000 * 4 / 10);
+    CHECK(player.takePlayed().empty());  // both skipped too soon
 }

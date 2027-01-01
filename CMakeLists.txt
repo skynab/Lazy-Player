@@ -17,6 +17,8 @@ find_package(SQLiteCpp CONFIG REQUIRED)
 find_package(unofficial-nayuki-qr-code-generator CONFIG REQUIRED)
 find_package(efsw CONFIG REQUIRED)
 find_package(FFMPEG REQUIRED)
+find_path(EBUR128_INCLUDE_DIR ebur128.h REQUIRED)
+find_library(EBUR128_LIBRARY ebur128 REQUIRED)
 find_path(MDNS_INCLUDE_DIR mdns.h REQUIRED)
 find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 find_path(STB_INCLUDE_DIR stb_image.h REQUIRED)
@@ -84,19 +86,19 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(miniaudio_impl PUBLIC m)
 endif()
 
-add_library(lazy_audio STATIC src/audio/media.cpp src/audio/player.cpp src/audio/queue.cpp)
+add_library(lazy_audio STATIC src/audio/decoder.cpp src/audio/loudness.cpp src/audio/media.cpp src/audio/player.cpp src/audio/queue.cpp)
 target_include_directories(lazy_audio PUBLIC src)
-target_include_directories(lazy_audio SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
-target_link_libraries(lazy_audio PRIVATE miniaudio_impl ${FFMPEG_LIBRARIES})
+target_include_directories(lazy_audio SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS} "${EBUR128_INCLUDE_DIR}")
+target_link_libraries(lazy_audio PRIVATE miniaudio_impl ${FFMPEG_LIBRARIES} "${EBUR128_LIBRARY}")
 
 add_library(lazy_core STATIC src/core/artwork.cpp src/core/files.cpp src/core/grouping.cpp src/core/guess.cpp
-  src/core/library.cpp src/core/playlist_file.cpp src/core/tags.cpp src/core/text.cpp)
+  src/core/library.cpp src/core/lyrics.cpp src/core/playlist_file.cpp src/core/tags.cpp src/core/text.cpp)
 target_include_directories(lazy_core PUBLIC src)
 target_include_directories(lazy_core SYSTEM PRIVATE "${STB_INCLUDE_DIR}")
 target_link_libraries(lazy_core PUBLIC Threads::Threads PRIVATE TagLib::tag SQLiteCpp)
 
 add_library(lazy_server STATIC src/server/access.cpp src/server/catalog.cpp src/server/converted.cpp
-  src/server/discovery.cpp src/server/network.cpp src/server/server.cpp src/server/watcher.cpp "${WEB_CPP}")
+  src/server/discovery.cpp src/server/levelling.cpp src/server/network.cpp src/server/server.cpp src/server/watcher.cpp "${WEB_CPP}")
 target_link_libraries(lazy_server PUBLIC lazy_audio lazy_core
   PRIVATE httplib::httplib nlohmann_json::nlohmann_json
   $<IF:$<TARGET_EXISTS:efsw::efsw-static>,efsw::efsw-static,efsw::efsw>

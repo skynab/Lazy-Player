@@ -8,6 +8,8 @@ The [guide](docs/GUIDE.md) explains how to install and use it. The [plan](docs/P
 - play MP3, FLAC, WAV, AIFF, M4A (AAC and Apple Lossless), Ogg, Opus and WMA files, with a queue, shuffle and repeat
 - play tracks with no gap between them
 - keep playlists and favourites, and read and write M3U playlist files
+- play quiet and loud albums at a similar volume
+- show lyrics from tags or `.lrc` files, and what was played recently and most
 - notice new music by itself
 - browse by album, artist, genre, year or folder, search everything, and remember the queue for next time
 - play on other computers and phones in the house, in their browser, or use them as a remote control

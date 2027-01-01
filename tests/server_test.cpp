@@ -265,7 +265,7 @@ TEST_CASE("only the host can see or change music folders and sharing") {
     CHECK(f.client.Get("/api/albums", headers)->status == 200);
     for (const char* path : {"/api/library", "/api/sharing/qr", "/api/hosts"})
         CHECK(f.client.Get(path, headers)->status == 404);
-    for (const char* path : {"playlist-file", "library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove"})
+    for (const char* path : {"history/clear", "playlist-file", "library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove"})
         CHECK(f.client.Post("/api/" + std::string(path), headers, R"({"path":"/"})", "application/json")->status == 404);
 }
 
@@ -495,6 +495,43 @@ TEST_CASE("playlists and favourites work over the API") {
     CHECK(f.post("/api/favourites", {{"track", ids[0]}}) == 400);
     CHECK(f.post("/api/playlists/delete", {{"id", id}}) == 200);
     CHECK(f.client.Get(url)->status == 404);
+}
+
+TEST_CASE("even volume, lyrics and history work over the API") {
+    Fixture f(true);
+    f.addMusic();
+    const auto listed = f.get("/api/tracks")["tracks"];
+    std::int64_t good = 0;
+    for (const auto& t : listed)
+        if (t["title"] == "a") good = t["id"];
+    const auto url = "/api/tracks/" + std::to_string(good);
+    CHECK(f.get("/api/state")["levelling"]["mode"] == "off");
+    CHECK(f.get(url + "/level")["level"] == 1);
+    CHECK(f.post("/api/levelling", {{"value", "loud"}}) == 400);
+    REQUIRE(f.post("/api/levelling", {{"value", "songs"}}) == 200);
+    for (int i = 0; i < 500 && f.catalog.read([](const Library& l) { return l.unmeasured(); }); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(f.catalog.read([](const Library& l) { return l.unmeasured(); }) == 0);
+    CHECK(f.get(url + "/level")["level"].get<double>() != 1);
+    CHECK(f.get("/api/state")["levelling"]["mode"] == "songs");
+    {
+        Server later(f.player, f.catalog, f.options(false));  // the next run
+        REQUIRE(later.start());
+        CHECK(json::parse(httplib::Client("127.0.0.1", later.port()).Get("/api/state")->body)["levelling"]["mode"] == "songs");
+    }
+    CHECK(f.post("/api/levelling", {{"value", "off"}}) == 200);
+    CHECK(f.get(url + "/level")["level"] == 1);
+
+    { std::ofstream(f.folder.path / "music/Ann/One/01 - a.lrc") << "[00:01.00]Hello"; }
+    CHECK(f.get(url + "/lyrics")[0]["text"] == "Hello");
+    CHECK(f.get("/api/tracks/999/lyrics").empty());
+
+    CHECK(f.post("/api/history", {{"track", good}}) == 200);
+    CHECK(f.post("/api/history", {{"track", 999}}) == 200);
+    CHECK(f.get("/api/history")["recent"].size() == 1);
+    CHECK(f.get("/api/history")["most"][0]["track"]["title"] == "a");
+    CHECK(f.post("/api/history/clear") == 200);
+    CHECK(f.get("/api/history")["recent"].empty());
 }
 
 TEST_CASE("new music is noticed without asking") {

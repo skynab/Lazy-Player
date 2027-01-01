@@ -20,12 +20,14 @@
 #include "audio/media.h"
 #include "audio/player.h"
 #include "core/files.h"
+#include "core/lyrics.h"
 #include "core/playlist_file.h"
 #include "core/text.h"
 #include "server/access.h"
 #include "server/catalog.h"
 #include "server/converted.h"
 #include "server/discovery.h"
+#include "server/levelling.h"
 #include "server/network.h"
 #include "server/web_assets.h"
 
@@ -84,6 +86,8 @@ json toJson(const ArtistSummary& a) {
 json toJson(const PlaylistSummary& p) {
     return {{"id", p.id}, {"name", p.name}, {"tracks", p.tracks}, {"duration", static_cast<double>(p.durationMs) / 1000}};
 }
+json toJson(const PlayedTrack& p) { return {{"track", toJson(p.track)}, {"last", p.last}, {"times", p.times}}; }
+json toJson(const LyricLine& l) { return {{"time", l.time}, {"text", l.text}}; }
 json toJson(const FolderSummary& f) { return {{"root", f.root}, {"path", f.path}, {"name", f.name}, {"tracks", f.tracks}}; }
 json toJson(const PlaylistItem& i) { return {{"item", i.id}, {"track", toJson(i.track)}}; }
 json toJson(const GenreSummary& g) { return {{"id", g.id}, {"name", g.name}, {"albums", g.albums}}; }
@@ -127,6 +131,7 @@ std::vector<std::int64_t> idList(const json& body, const char* name) {
 }
 
 constexpr std::array<const char*, 3> kRepeatNames = {"off", "all", "one"};
+constexpr std::array<const char*, 3> kLevelNames = {"off", "songs", "albums"};
 
 // Two programs must not share a port, or the second copy would appear to start and
 // then receive only some of the requests. The library's own default allows it.
@@ -206,6 +211,7 @@ struct Server::Impl {
 
     Access access;
     ConvertedFiles converted;
+    Levelling levelling;
     // While another device plays, this computer should not go to sleep. It fetches a whole
     // song in seconds, so this looks ahead to the end of the song.
     std::atomic<std::chrono::steady_clock::rep> streamingUntil = 0;
@@ -224,7 +230,7 @@ struct Server::Impl {
     Impl(Player& p, Catalog& c, ServerOptions o, SavedSharing saved)
         : player(p), catalog(c), options(std::move(o)), remembered(saved.on),
           access(std::move(saved.devices), [this](const std::vector<Device>& devices) { save(devices); }),
-          converted(options.convertedFolder) {
+          converted(options.convertedFolder), levelling(catalog, player) {
         routes(local);
     }
 
@@ -358,6 +364,8 @@ struct Server::Impl {
               {"queueVersion", s.queueVersion},
               {"failures", s.failures},
               {"failedTitle", failed ? failed->title : ""}}},
+            {"levelling",
+             {{"mode", kLevelNames[static_cast<std::size_t>(levelling.mode())]}, {"left", levelling.left()}}},
             {"library",
              {{"version", scan.version},
               {"lists", scan.lists},
@@ -584,6 +592,39 @@ struct Server::Impl {
         ok ? send(res, json::object()) : fail(res, 409, "The playlist has changed. Try again.");
     }
 
+    void listeningRoutes(httplib::Server& http, bool isHost) {
+        http.Post("/api/levelling", [this, isHost](const auto& req, auto& res) {
+            const auto name = field<std::string>(json::parse(req.body, nullptr, false), "value").value_or("");
+            const auto it = std::ranges::find(kLevelNames, name);
+            if (it == kLevelNames.end()) return fail(res, 400, "The value must be off, songs or albums");
+            levelling.setMode(static_cast<Levelling::Mode>(it - kLevelNames.begin()));
+            sendState(isHost, res);
+        });
+        // For devices that play the music themselves.
+        http.Get(R"(/api/tracks/(\d+)/level)", [this](const auto& req, auto& res) {
+            send(res, {{"level", levelling.level(number(req.matches[1]))}});
+        });
+        http.Get(R"(/api/tracks/(-?\d+)/lyrics)", [this](const auto& req, auto& res) {
+            const auto track = catalog.track(number(req.matches[1]));
+            send(res, track ? toJson(lyricsFor(fromUtf8(track->path))) : json::array());
+        });
+        http.Get("/api/history", [this](const auto&, auto& res) {
+            send(res, catalog.read([](const Library& l) {
+                return json{{"recent", toJson(l.recentlyPlayed(100))}, {"most", toJson(l.mostPlayed(100))}};
+            }));
+        });
+        http.Post("/api/history", [this](const auto& req, auto& res) {
+            const auto track = field<std::int64_t>(json::parse(req.body, nullptr, false), "track").value_or(0);
+            catalog.recordPlay(track);
+            send(res, json::object());
+        });
+        if (isHost)
+            http.Post("/api/history/clear", [this](const auto&, auto& res) {
+                catalog.changeLists([](Library& l) { l.clearHistory(); return 0; });
+                send(res, json::object());
+            });
+    }
+
     void listRoutes(httplib::Server& http) {
         http.Get("/api/playlists", [this](const auto&, auto& res) {
             send(res, catalog.read([](const Library& l) { return toJson(l.playlists()); }));
@@ -791,6 +832,7 @@ struct Server::Impl {
                   [this, isHost](const auto& req, auto& res) { changeQueue(req, res, isHost); });
         libraryRoutes(http);
         listRoutes(http);
+        listeningRoutes(http, isHost);
         if (isHost) hostRoutes(http);
 
         for (const auto& asset : webAssets()) {

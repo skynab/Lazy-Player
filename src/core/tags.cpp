@@ -90,4 +90,17 @@ std::optional<std::string> readPicture(const std::filesystem::path& path) {
     return found;
 }
 
+std::string readLyricsTag(const std::filesystem::path& path) {
+    const TagLib::FileRef file(path.c_str(), false);
+    if (file.isNull()) return {};
+    std::string best;
+    for (const auto& [name, values] : file.properties()) {
+        // Some files add a description, as in "LYRICS:ENG".
+        if (!name.startsWith("LYRICS") && !name.startsWith("UNSYNCEDLYRICS")) continue;
+        for (const auto& value : values)
+            if (const auto text = repairText(value.to8Bit(true)); text.size() > best.size()) best = text;
+    }
+    return best;
+}
+
 }  // namespace lazy

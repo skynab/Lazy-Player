@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Levelling } from '../api';
   import { count, time } from '../format';
   import Icon from '../parts/Icon.svelte';
   import { session } from '../session.svelte';
@@ -35,6 +36,21 @@
     {session.host?.isHost ? 'This window (streaming test)' : 'This device'}
   </label>
 </fieldset>
+
+<label class="level">
+  Even volume
+  <select
+    value={session.host?.levelling.mode ?? 'off'}
+    onchange={(e) => session.setLevelling(e.currentTarget.value as Levelling)}
+  >
+    <option value="off">Off</option>
+    <option value="albums">Between albums</option>
+    <option value="songs">Between all songs</option>
+  </select>
+  {#if session.host?.levelling.mode !== 'off' && session.host?.levelling.left}
+    <span class="muted">Measuring: {count(session.host.levelling.left, 'song')} left</span>
+  {/if}
+</label>
 
 <div class="modes">
   <button class="button" aria-pressed={session.shuffle} onclick={() => session.toggleShuffle()}>
@@ -105,6 +121,23 @@
     height: 20px;
     margin: 0;
     accent-color: var(--accent);
+  }
+  .level {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    min-height: 44px;
+    font-weight: 600;
+  }
+  .level .muted {
+    font-weight: 400;
+  }
+  select {
+    min-height: 36px;
+    border: 1px solid var(--muted);
+    border-radius: 6px;
+    background: var(--surface);
   }
   .modes {
     display: none;

@@ -39,6 +39,20 @@ New and changed files appear by themselves after a few seconds. Network drives d
 
 Lazy Player plays MP3, FLAC, WAV, AIFF, M4A (AAC and Apple Lossless), Ogg, Opus and WMA. It cannot play copy-protected files, such as songs bought long ago from iTunes or Windows Media shops.
 
+### Even volume
+
+Old CDs are often much quieter than newer ones. On the **Queue** page, set **Even volume** to **Between albums** to play every album at a similar level, or to **Between all songs** to do the same for each song. The first keeps the quiet and loud songs of an album as they were meant to be.
+
+Lazy Player measures each song once, in the background, while this is on. A large collection can take an hour or more; songs you are about to play are measured first. Your files are not changed. An iPhone does not let web pages change the volume, so this has no effect on music played on an iPhone.
+
+### Lyrics
+
+Click the cover at the bottom left to see what is playing, with its lyrics. Lazy Player finds them in the song's own tags, or in a file with the same name that ends in `.lrc`, such as `01 - Song.lrc` beside `01 - Song.mp3`. If the lyrics have times, they follow the music, and clicking a line jumps to it.
+
+### History
+
+**History** lists what was played recently and most often, on any device. A song counts once half of it, or four minutes, has played. The list stays on the computer that holds the music, where you can also clear it. Paired devices can see it.
+
 ## Playlists
 
 Make a playlist on the **Playlists** page, or with the **…** button beside a song. To bring in playlists from another program, save them there as M3U files and use **Import a playlist file** on the computer that holds the music. Songs are matched by file and folder name, so lists from an old computer usually work.

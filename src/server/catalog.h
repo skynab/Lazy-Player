@@ -18,7 +18,7 @@ struct ScanStatus {
     bool running = false;
     int done = 0, total = 0;
     std::uint64_t version = 1;  // changes when the library's contents may have
-    std::uint64_t lists = 1;    // changes when playlists or favourites may have
+    std::uint64_t lists = 1;    // changes when playlists, favourites or the history may have
     std::string problem;        // what went wrong in the last scan, or ""
 };
 
@@ -38,7 +38,14 @@ public:
         return use(static_cast<const Library&>(library_));
     }
 
-    // Runs "use" to change playlists or favourites.
+    // Runs "use" to change something that open pages do not have to hear about.
+    template <typename Use>
+    auto change(const Use& use) {
+        std::scoped_lock lock(mutex_);
+        return use(library_);
+    }
+
+    // Runs "use" to change playlists, favourites or the history.
     template <typename Use>
     auto changeLists(const Use& use) {
         auto result = [&] {
@@ -53,6 +60,8 @@ public:
     std::optional<std::int64_t> openFile(const std::filesystem::path& file);  // nullopt if unreadable
     std::vector<TrackSummary> tracks(const std::vector<std::int64_t>& ids) const;
     std::optional<TrackSummary> track(std::int64_t id) const;
+
+    void recordPlay(std::int64_t track);  // now; tracks that are not in the library are ignored
 
     bool addFolder(const std::filesystem::path& folder);
     bool removeFolder(const std::string& folder);  // false while a scan is running

@@ -39,13 +39,13 @@ constexpr const char* kHelp =
     "  --version    show the version\n"
     "  --help       show this help\n";
 
-// Every few seconds: saves the session if it has changed, and keeps the computer awake for
-// other devices that are playing. Saves once more at the end.
+// Every few seconds: saves the session if it has changed, and remembers what was played,
+// and keeps the computer awake for other devices that are playing. Saves once more at the end.
 class Housekeeper {
 public:
-    Housekeeper(const lazy::Player& player, const lazy::Server& server, std::filesystem::path file, std::string saved,
+    Housekeeper(lazy::Player& player, lazy::Catalog& catalog, const lazy::Server& server, std::filesystem::path file, std::string saved,
                 bool saving)
-        : player_(player), server_(server), file_(std::move(file)), saved_(std::move(saved)), saving_(saving) {
+        : player_(player), catalog_(catalog), server_(server), file_(std::move(file)), saved_(std::move(saved)), saving_(saving) {
         thread_ = std::thread([this] { run(); });
     }
     ~Housekeeper() {
@@ -65,6 +65,7 @@ private:
         while (!done) {
             done = wake_.wait_for(lock, std::chrono::seconds(10), [this] { return done_; });
             awake.set(server_.streaming());
+            for (const auto track : player_.takePlayed()) catalog_.recordPlay(track);
             auto text = saving_ ? lazy::saveSession(player_) : saved_;
             if (text == saved_) continue;
             lazy::writeFile(file_, text);
@@ -72,7 +73,8 @@ private:
         }
     }
 
-    const lazy::Player& player_;
+    lazy::Player& player_;
+    lazy::Catalog& catalog_;
     const lazy::Server& server_;
     std::filesystem::path file_;
     std::string saved_;
@@ -164,7 +166,7 @@ int run(const std::vector<std::filesystem::path>& args) {
     lazy::restoreSession(saved, player, catalog, !opened);
     if (opened) player.setQueue(lazy::queueItems(catalog.tracks({*opened})), 0, false);
     catalog.startScan();  // notice music added since last time
-    Housekeeper housekeeper(player, server, sessionFile, std::move(saved), !opened);
+    Housekeeper housekeeper(player, catalog, server, sessionFile, std::move(saved), !opened);
 
     const auto url = "http://127.0.0.1:" + std::to_string(server.port()) + "/";
     std::cout << "This computer: " << url << "\n";

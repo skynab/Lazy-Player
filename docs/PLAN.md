@@ -4,13 +4,14 @@ Lazy Player scans a folder of music files, organises them by artist, album and g
 
 Status: approved, using the web-based interface. See the [README](../README.md) to build it.
 
-- Milestone 0 is built and works on Windows. Still to check: a real phone, macOS and Linux.
+- Milestone 0 is built and works on Windows, and passes its tests on macOS and Linux. Still to check: a real phone, and sound and the window on macOS and Linux.
 - Milestone 1 is built. Still to check: a real music collection.
 - Milestone 2 is built and works on Windows. Still to check: everyday use. The "choose a folder" dialog exists only on Windows; other systems use a text box.
 - Milestone 3 is built and tested on one Windows PC. Still to check: a real phone, a second computer, and finding other computers over a real network.
 - Milestone 4 is built and works on Windows. Media keys, the tray icon and keeping Linux awake are not done for other systems.
 - Everything in the version 1 list below is now built.
-- Milestone 5: the Windows installer is built and tested. The macOS and Linux packages are written and are first built and tried by GitHub Actions. Still to do before version 1.0: try each package on a clean computer, and decide whether to pay for signing.
+- Milestone 5: packages for all three systems are built, installed and started by GitHub Actions; the Windows one was also tried by hand. Still to do before version 1.0: try each package on a clean computer, and decide whether to pay for signing.
+- Milestone 6 has begun: even volume, lyrics and listening history are built.
 
 ## 1. Main design decision
 
@@ -65,7 +66,7 @@ OFPlayer is a useful guide for the interface: sidebar, album grid, queue, playba
 - Choose where sound comes out: this device, or the host's speakers
 - "About" page listing every third-party library and licence
 
-**Later:** lyrics (LRC), ReplayGain volume levelling, listening history, tag editing, online tag and cover lookup, native mobile apps, synchronised multi-room playback.
+**Later:** lyrics (LRC), volume levelling and listening history (all three built); tag editing, online tag and cover lookup, native mobile apps, synchronised multi-room playback.
 
 **Not planned:** video, cloud storage, accounts, access from outside the home.
 
@@ -87,6 +88,7 @@ Licences were checked on 31 December 2026 against each project's repository or w
 | Finding the host on the network | mjansson/mdns | Public domain |
 | Cover thumbnails | stb | Public domain or MIT † |
 | QR code for connecting a phone | Nayuki QR-Code-generator | MIT † |
+| Measuring loudness | libebur128 | MIT |
 | Noticing changed files | efsw | MIT |
 | Tests | doctest | MIT |
 | Windows installer (a tool, not included) | NSIS | zlib/libpng |
@@ -213,7 +215,7 @@ Each one ends with something that can be run and checked.
 | 3 | **Home streaming.** Sharing switch, pairing, QR code, play on device, remote control | A phone and a second PC play different songs at once; an unpaired device is refused |
 | 4 | **Everyday features.** Playlists, favourites, M3U, FFmpeg formats and conversion, media keys, tray, folder watching, keeping the host awake while it streams | WMA and M4A files play on the host and on a phone |
 | 5 | **Version 1 release.** Installers, About page, licence checks, user guide | A clean Windows, macOS and Linux machine can install and run it |
-| 6 | **Later.** Lyrics, ReplayGain, tag editing, mobile apps | Chosen after using version 1 |
+| 6 | **Later.** Lyrics, even volume, history, tag editing, mobile apps | Chosen after using version 1 |
 
 Milestone 0 comes first because its results could change the design. If phone browsers stop playing when locked, a small Android app moves up the list.
 

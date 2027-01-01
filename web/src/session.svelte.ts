@@ -5,6 +5,7 @@ import {
   post,
   streamUrl,
   type HostState,
+  type Levelling,
   type Playlist,
   type QueueEntry,
   type Repeat,
@@ -43,6 +44,10 @@ class Session {
   #key = $state(0);
   #nextKey = 1;
   #here = $state({ playing: false, position: 0, duration: 0, volume: 1 });
+  #volume = 1;
+  #level = 1; // for even volume
+  // To tell when a track counts as played: after half of it, or four minutes.
+  #listened = { key: 0, seconds: 0, at: 0, counted: false };
   #shuffle = $state(false);
   #repeat = $state<Repeat>('off');
 
@@ -53,12 +58,14 @@ class Session {
         playing: !a.paused && !a.ended,
         position: a.currentTime,
         duration: Number.isFinite(a.duration) ? a.duration : (this.track?.duration ?? 0),
-        volume: a.volume,
+        volume: this.#volume,
       };
     };
     for (const event of ['timeupdate', 'play', 'pause', 'durationchange', 'volumechange', 'emptied'])
       this.#audio.addEventListener(event, sync);
+    this.#audio.addEventListener('timeupdate', () => this.#countPlay());
     this.#audio.addEventListener('ended', () => {
+      this.#listened.key = 0;
       if (this.#repeat === 'one') void this.#start(this.#key);
       else this.#step(1);
     });
@@ -306,7 +313,9 @@ class Session {
 
   async setVolume(value: number) {
     if (this.onHost) return this.#send('player/volume', { value });
-    this.#audio.volume = value;
+    this.#volume = value;
+    this.#applyVolume();
+    this.#here.volume = value;
   }
 
   async toggleShuffle() {
@@ -336,9 +345,45 @@ class Session {
     this.#queue = [...this.#queue.filter((e) => e.key === this.#key), ...rest];
   }
 
+  // iPhones do not let a page change the volume, so there this has no effect.
+  #applyVolume() {
+    this.#audio.volume = Math.min(1, this.#volume * this.#level);
+  }
+
+  async #findLevel(track: Track) {
+    const key = this.#key;
+    let level = 1;
+    if (track.id > 0 && this.host?.levelling.mode !== 'off')
+      level = await get<{ level: number }>(`tracks/${track.id}/level`).then((r) => r.level, () => 1);
+    if (key !== this.#key) return;
+    this.#level = level;
+    this.#applyVolume();
+  }
+
+  async setLevelling(value: Levelling) {
+    await this.#send('levelling', { value });
+    if (!this.onHost && this.track) await this.#findLevel(this.track);
+  }
+
+  #countPlay() {
+    const l = this.#listened;
+    const at = this.#audio.currentTime;
+    if (l.key !== this.#key) this.#listened = { key: this.#key, seconds: 0, at, counted: false };
+    else {
+      const passed = at - l.at;
+      if (passed > 0 && passed < 2) l.seconds += passed; // larger steps are seeking
+      l.at = at;
+      const track = this.#queue.find((e) => e.key === this.#key)?.track;
+      if (l.counted || !track || track.id <= 0 || l.seconds < Math.min(track.duration / 2, 240)) return;
+      l.counted = true;
+      void post('history', { track: track.id }).catch(() => {}); // not worth a message
+    }
+  }
+
   #load(key: number) {
     this.#key = key;
     const track = this.track;
+    if (track) void this.#findLevel(track);
     if (!track) {
       this.#audio.removeAttribute('src');
       this.#audio.load();

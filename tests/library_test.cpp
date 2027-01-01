@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -15,6 +16,7 @@
 
 #include "core/artwork.h"
 #include "core/library.h"
+#include "core/lyrics.h"
 #include "core/playlist_file.h"
 #include "core/tags.h"
 #include "core/text.h"
@@ -393,7 +395,8 @@ TEST_CASE("a library from an earlier version gains playlists and keeps its music
     }
     {
         SQLite::Database db(toUtf8(music.database()), SQLite::OPEN_READWRITE);
-        db.exec("DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE favourites; PRAGMA user_version = 1;");
+        db.exec("DROP TABLE playlist_items; DROP TABLE playlists; DROP TABLE favourites; DROP TABLE loudness;"
+                " DROP TABLE plays; DROP TABLE settings; PRAGMA user_version = 1;");
     }
     Library library(music.database());
     CHECK(library.counts().tracks == 1);
@@ -448,4 +451,82 @@ TEST_CASE("the library can be browsed by folder") {
     CHECK(names(library.folder(id, "100%_")) == "x.mp3 ");
     for (const char* wrong : {"An", "Ann/", "..", "../..", "Ann/../Ann", "%", "/"}) CHECK(names(library.folder(id, wrong)).empty());
     CHECK(names(library.folder(99, "")).empty());
+}
+
+TEST_CASE("lyrics are read in every usual form") {
+    const auto text = [](const std::vector<LyricLine>& lines) {
+        std::string out;
+        for (const auto& l : lines) out += std::to_string(std::lround(l.time * 100)) + "=" + l.text + "|";
+        return out;
+    };
+    CHECK(text(parseLyrics("[ar:X]\r\n[00:12.50]Two\r\n[00:01]One\r\n[01:00.5][00:20:25] Chorus \r\nno time\r\n")) ==
+          "100=One|1250=Two|2025=Chorus|6050=Chorus|");
+    CHECK(text(parseLyrics("[offset:+500]\n[00:02.00]<00:02.00>By <00:02.50>word")) == "150=By word|");
+    CHECK(text(parseLyrics("[offset:-500]\n[00:02.00]a < b")) == "250=a < b|");
+    CHECK(text(parseLyrics("\n[Chorus]\nHello\n\nBye\n\n")) == "-100=[Chorus]|-100=Hello|-100=|-100=Bye|");
+    CHECK(text(parseLyrics("caf\xE9")) == "-100=" + toUtf8(fs::path(u8"café")) + "|");
+    for (const char* odd : {"", "[", "[]", "[:]", "[99:99]x", "[1:2", "[00:01.x]y", "<>", "[offset:]"}) CHECK_NOTHROW(parseLyrics(odd));
+
+    Music music;
+    const auto song = music.add("a.mp3", {{"TITLE", "a"}, {"LYRICS", "From the tag"}});
+    CHECK(text(lyricsFor(song)) == "-100=From the tag|");
+    { std::ofstream(music.root / "a.lrc") << "[00:01.00]From the file"; }
+    CHECK(text(lyricsFor(song)) == "100=From the file|");
+    CHECK(lyricsFor(music.add("b.flac")).empty());
+    CHECK(lyricsFor(music.root / "missing.mp3").empty());
+}
+
+TEST_CASE("loudness is kept until the file changes") {
+    Music music;
+    for (const char* name : {"1", "2", "3"}) music.add(std::string("X/Y/") + name + ".mp3", {{"TITLE", name}, {"ARTIST", "X"}, {"ALBUM", "Y"}});
+    Library library(music.database());
+    REQUIRE(library.addFolder(music.root));
+    library.scan();
+    std::vector<std::int64_t> ids;
+    for (const auto& t : library.tracks(0, 10)) ids.push_back(t.id);
+    CHECK(library.unmeasured() == 3);
+    const auto third = library.nextUnmeasured({ids[2], ids[0]});
+    REQUIRE(third);
+    CHECK(third->track == ids[2]);
+    library.saveLoudness(*third, StoredLoudness{-10, 0.5});
+    library.saveLoudness(*library.nextUnmeasured({ids[2], ids[0]}), StoredLoudness{-20, 0.9});
+    library.saveLoudness(*library.nextUnmeasured({}), std::nullopt);  // silent
+    CHECK_FALSE(library.nextUnmeasured({}));
+    CHECK(library.unmeasured() == 0);
+    CHECK(library.trackLoudness(ids[2])->lufs == -10);
+    CHECK_FALSE(library.trackLoudness(ids[1]));
+    const auto album = library.albumLoudness(ids[1]);
+    REQUIRE(album);
+    CHECK(album->lufs == doctest::Approx(-12.6).epsilon(0.01));
+    CHECK(album->peak == 0.9);
+    std::ofstream(music.root / "X/Y/3.mp3", std::ios::binary | std::ios::app) << "changed";
+    library.scan();
+    CHECK(library.unmeasured() == 1);
+    CHECK_FALSE(library.trackLoudness(ids[2]));
+}
+
+TEST_CASE("the history lists the latest and the most played") {
+    Music music;
+    for (const char* name : {"a", "b"}) music.add(std::string(name) + ".mp3", {{"TITLE", name}});
+    Library library(music.database());
+    REQUIRE(library.addFolder(music.root));
+    library.scan();
+    std::vector<std::int64_t> ids;
+    for (const auto& t : library.tracks(0, 10)) ids.push_back(t.id);
+    library.recordPlay(ids[0], 100);
+    library.recordPlay(ids[0], 200);
+    library.recordPlay(ids[1], 300);
+    library.recordPlay(-1, 400);
+    REQUIRE(library.recentlyPlayed(10).size() == 2);
+    CHECK(library.recentlyPlayed(10)[0].track.title == "b");
+    CHECK(library.recentlyPlayed(1).size() == 1);
+    CHECK(library.mostPlayed(10)[0].track.title == "a");
+    CHECK(library.mostPlayed(10)[0].times == 2);
+    CHECK(library.mostPlayed(10)[0].last == 200);
+    library.clearHistory();
+    CHECK(library.recentlyPlayed(10).empty());
+    CHECK(library.setting("x").empty());
+    library.saveSetting("x", "1");
+    library.saveSetting("x", "2");
+    CHECK(library.setting("x") == "2");
 }

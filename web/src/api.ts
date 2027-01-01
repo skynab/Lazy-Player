@@ -43,6 +43,16 @@ export interface Folder {
   name: string;
   tracks: number;
 }
+export type Levelling = 'off' | 'songs' | 'albums';
+export interface LyricLine {
+  time: number; // negative if the words have no times
+  text: string;
+}
+export interface PlayedTrack {
+  track: Track;
+  last: number;
+  times: number;
+}
 export type Repeat = 'off' | 'all' | 'one';
 export interface QueueEntry {
   key: number;
@@ -66,6 +76,7 @@ export interface HostState {
     failures: number;
     failedTitle: string;
   };
+  levelling: { mode: Levelling; left: number };
   library: { version: number; lists: number; scanning: boolean; done: number; total: number; problem?: string };
   sharing?: {
     on: boolean;

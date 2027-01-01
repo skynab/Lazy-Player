@@ -4,6 +4,7 @@
 #include <SQLiteCpp/VariadicBind.h>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -19,7 +20,7 @@ namespace lazy {
 namespace {
 
 namespace fs = std::filesystem;
-constexpr int kSchemaVersion = 2;
+constexpr int kSchemaVersion = 3;
 
 // Takes the right to write from the start. Otherwise a change that begins by reading would
 // fail if the other connection (the scan, or the interface) wrote in between.
@@ -70,6 +71,15 @@ CREATE TABLE playlist_items (
   position INTEGER NOT NULL, path TEXT NOT NULL);
 CREATE INDEX playlist_items_order ON playlist_items(playlist_id, position);
 CREATE TABLE favourites (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
+)";
+
+// Added in version 3.
+constexpr const char* kListeningSchema = R"(
+CREATE TABLE loudness (
+  path TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, lufs REAL, peak REAL) WITHOUT ROWID;
+CREATE TABLE plays (id INTEGER PRIMARY KEY, path TEXT NOT NULL, time INTEGER NOT NULL);
+CREATE INDEX plays_path ON plays(path, time);
+CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 )";
 
 // A cover's name contains its size, so a browser never shows an old cover that had the same id.
@@ -175,6 +185,7 @@ struct Library::Impl {
             Change change(db);
             if (version < 1) db.exec(kSchema);
             if (version < 2) db.exec(kPlaylistSchema);
+            if (version < 3) db.exec(kListeningSchema);
             db.exec("PRAGMA user_version = " + std::to_string(kSchemaVersion));
             change.commit();
         }
@@ -422,6 +433,21 @@ struct Library::Impl {
                            rows.getColumn(8).getInt64(), rows.getColumn(9).getString(),
                            rows.getColumn(10).getInt() != 0});
         rows.reset();
+        return out;
+    }
+
+    static std::vector<PlayedTrack> readPlayed(const Library& library, SQLite::Statement& rows) {
+        std::vector<PlayedTrack> out;
+        while (rows.executeStep()) {
+            PlayedTrack item;
+            item.track.id = rows.getColumn(0).getInt64();
+            item.last = rows.getColumn(1).getInt64();
+            item.times = rows.getColumn(2).getInt();
+            out.push_back(std::move(item));
+        }
+        rows.reset();
+        for (auto& item : out)
+            for (auto& track : library.tracksById({item.track.id})) item.track = std::move(track);
         return out;
     }
 
@@ -787,6 +813,105 @@ bool Library::setFavourite(std::int64_t track, bool on) {
     if (on) impl_->run("INSERT INTO favourites(path) SELECT path FROM tracks WHERE id = ? ON CONFLICT DO NOTHING", track);
     else impl_->run("DELETE FROM favourites WHERE path = (SELECT path FROM tracks WHERE id = ?)", track);
     return true;
+}
+
+namespace {
+// The stored loudness of a track "t", if it is for the file as it is now.
+constexpr const char* kMeasured = " JOIN loudness l ON l.path = t.path AND l.size = t.size AND l.modified = t.modified ";
+constexpr const char* kUnmeasured =
+    " FROM tracks t WHERE t.available = 1 AND t.status = 'ok' AND NOT EXISTS"
+    " (SELECT 1 FROM loudness l WHERE l.path = t.path AND l.size = t.size AND l.modified = t.modified) ";
+}  // namespace
+
+std::optional<Unmeasured> Library::nextUnmeasured(const std::vector<std::int64_t>& first) const {
+    const auto read = [](SQLite::Statement& rows) {
+        std::optional<Unmeasured> out;
+        if (rows.executeStep())
+            out = Unmeasured{rows.getColumn(0).getInt64(), rows.getColumn(1).getString(), rows.getColumn(2).getInt64(),
+                             rows.getColumn(3).getInt64()};
+        rows.reset();
+        return out;
+    };
+    const std::string select = std::string("SELECT t.id, t.path, t.size, t.modified") + kUnmeasured;
+    for (const auto id : first)
+        if (auto found = read(impl_->query(select + "AND t.id = ?", id))) return found;
+    return read(impl_->query(select + "ORDER BY t.album_id, t.id LIMIT 1"));
+}
+
+int Library::unmeasured() const {
+    return static_cast<int>(impl_->number(std::string("SELECT count(*)") + kUnmeasured));
+}
+
+void Library::saveLoudness(const Unmeasured& file, std::optional<StoredLoudness> loudness) {
+    auto& row = impl_->query("INSERT OR REPLACE INTO loudness(path, size, modified, lufs, peak) VALUES(?,?,?,?,?)");
+    row.bind(1, file.path);
+    row.bind(2, file.size);
+    row.bind(3, file.modified);
+    if (loudness) {
+        row.bind(4, loudness->lufs);
+        row.bind(5, loudness->peak);
+    }
+    row.executeStep();
+    row.reset();
+}
+
+std::optional<StoredLoudness> Library::trackLoudness(std::int64_t track) const {
+    auto& rows = impl_->query(
+        std::string("SELECT l.lufs, l.peak FROM tracks t") + kMeasured + "WHERE t.id = ? AND l.lufs IS NOT NULL", track);
+    std::optional<StoredLoudness> out;
+    if (rows.executeStep()) out = StoredLoudness{rows.getColumn(0).getDouble(), rows.getColumn(1).getDouble()};
+    rows.reset();
+    return out;
+}
+
+std::optional<StoredLoudness> Library::albumLoudness(std::int64_t track) const {
+    auto& rows = impl_->query(std::string("SELECT l.lufs, l.peak, t.duration_ms FROM tracks t") + kMeasured +
+                                  "WHERE t.album_id = (SELECT album_id FROM tracks WHERE id = ?) AND l.lufs IS NOT NULL",
+                              track);
+    // The average of the sound's power, in which long tracks count for more.
+    double power = 0, time = 0, peak = 0;
+    while (rows.executeStep()) {
+        const double duration = std::max(1.0, rows.getColumn(2).getDouble());
+        power += duration * std::pow(10, rows.getColumn(0).getDouble() / 10);
+        time += duration;
+        peak = std::max(peak, rows.getColumn(1).getDouble());
+    }
+    rows.reset();
+    if (time == 0) return trackLoudness(track);  // not on an album
+    return StoredLoudness{10 * std::log10(power / time), peak};
+}
+
+void Library::recordPlay(std::int64_t track, std::int64_t time) {
+    impl_->run("INSERT INTO plays(path, time) SELECT path, ? FROM tracks WHERE id = ?", time, track);
+}
+
+namespace {
+std::string playedQuery(const char* order) {
+    return std::string("SELECT t.id, p.last, p.times FROM (SELECT path, max(time) AS last, max(id) AS latest,"
+                       " count(*) AS times FROM plays GROUP BY path) p JOIN tracks t ON t.path = p.path ORDER BY ") +
+           order + " LIMIT ?";
+}
+}  // namespace
+
+std::vector<PlayedTrack> Library::recentlyPlayed(int limit) const {
+    return impl_->readPlayed(*this, impl_->query(playedQuery("p.last DESC, p.latest DESC"), limit));
+}
+
+std::vector<PlayedTrack> Library::mostPlayed(int limit) const {
+    return impl_->readPlayed(*this, impl_->query(playedQuery("p.times DESC, p.last DESC"), limit));
+}
+
+void Library::clearHistory() { impl_->run("DELETE FROM plays"); }
+
+std::string Library::setting(const std::string& name) const {
+    auto& rows = impl_->query("SELECT value FROM settings WHERE name = ?", name);
+    std::string out = rows.executeStep() ? rows.getColumn(0).getString() : "";
+    rows.reset();
+    return out;
+}
+
+void Library::saveSetting(const std::string& name, const std::string& value) {
+    impl_->run("INSERT OR REPLACE INTO settings(name, value) VALUES(?, ?)", name, value);
 }
 
 }  // namespace lazy

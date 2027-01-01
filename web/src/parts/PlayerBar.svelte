@@ -20,7 +20,9 @@
 <footer aria-label="Player">
   <div class="track">
     {#if session.track}
-      <div class="cover"><Cover artwork={session.track.artwork} /></div>
+      <a class="cover" href={router.view === 'now' ? '#/queue' : '#/now'} aria-label="Now playing" title="Now playing">
+        <Cover artwork={session.track.artwork} />
+      </a>
       <div class="names">
         {#if session.track.albumId}
           <a href={`#/album/${session.track.albumId}`}>{session.track.title}</a>

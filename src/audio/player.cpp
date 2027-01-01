@@ -4,81 +4,24 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 
-#include "audio/media.h"
+#include "audio/decoder.h"
 
 namespace lazy {
 namespace {
 
-constexpr std::size_t kChannels = 2;
 constexpr std::size_t kChunk = 2048;  // frames decoded at a time
 constexpr auto kIdleStop = std::chrono::seconds(3);
-
-std::u8string extension(const std::filesystem::path& file) {
-    auto ext = file.extension().u8string();
-    for (auto& c : ext)
-        if (c >= u8'A' && c <= u8'Z') c = static_cast<char8_t>(c + 32);
-    return ext;
-}
-
-// The formats miniaudio reads.
-bool isBuiltIn(const std::filesystem::path& file) {
-    const auto ext = extension(file);
-    return ext == u8".mp3" || ext == u8".flac" || ext == u8".wav";
-}
-
-// An open file, decoded to stereo floats at the file's own sample rate.
-class Decoder {
-public:
-    static std::unique_ptr<Decoder> open(const std::filesystem::path& file) {
-        std::unique_ptr<Decoder> d(new Decoder);
-        if (!isBuiltIn(file)) {
-            d->media_ = MediaReader::open(file);
-            return d->media_ ? std::move(d) : nullptr;
-        }
-        const auto config = ma_decoder_config_init(ma_format_f32, kChannels, 0);
-#ifdef _WIN32
-        // Wide characters, so names such as "Björk" and "坂本龍一" open correctly.
-        const auto result = ma_decoder_init_file_w(file.c_str(), &config, &d->decoder_);
-#else
-        const auto result = ma_decoder_init_file(file.c_str(), &config, &d->decoder_);
-#endif
-        d->open_ = result == MA_SUCCESS;
-        return d->open_ ? std::move(d) : nullptr;
-    }
-    ~Decoder() {
-        if (open_) ma_decoder_uninit(&decoder_);
-    }
-    Decoder(const Decoder&) = delete;
-    Decoder& operator=(const Decoder&) = delete;
-
-    std::uint32_t rate() const { return media_ ? media_->rate() : decoder_.outputSampleRate; }
-    bool seek(double seconds) {
-        if (media_) return media_->seek(seconds);
-        return ma_decoder_seek_to_pcm_frame(&decoder_, static_cast<ma_uint64>(seconds * rate())) == MA_SUCCESS;
-    }
-    std::size_t read(float* out, std::size_t frames) {
-        if (media_) return media_->read(out, frames);
-        ma_uint64 count = 0;
-        ma_decoder_read_pcm_frames(&decoder_, out, frames, &count);
-        return static_cast<std::size_t>(count);
-    }
-
-private:
-    Decoder() = default;
-    ma_decoder decoder_{};
-    bool open_ = false;
-    std::unique_ptr<MediaReader> media_;  // used instead for other formats
-};
 
 // Converts sample rates. One converter keeps running across tracks of the same rate,
 // because starting a new one at each track would leave a tiny click.
@@ -147,6 +90,8 @@ struct Player::Impl {
         std::uint64_t key;
         std::uint64_t start;  // the stream frame where it begins
         double offset;        // the position in the track at that frame, in seconds
+        std::int64_t track;
+        float level;          // for even volume: multiplies the sound of this track
     };
     std::deque<Part> parts;
 
@@ -155,6 +100,33 @@ struct Player::Impl {
     double startAt = 0;
     bool finished = false;  // nothing more to decode
     std::uint64_t orderStamp = 0;  // changes with the order of play
+
+    // How long the current track has been heard, to tell when it counts as played.
+    std::uint64_t listenedKey = 0, listened = 0;
+    bool counted = false;
+    std::vector<std::int64_t> played;
+
+    std::mutex levelMutex;  // held while "levelOf" runs; never together with "mutex"
+    std::function<float(std::int64_t)> levelOf;
+
+    float levelFor(std::int64_t track) {
+        std::scoped_lock lock(levelMutex);
+        return levelOf ? levelOf(track) : 1;
+    }
+
+    // Half of a track, or four minutes of a long one.
+    void countPlay() {
+        const auto* item = queue.currentItem();
+        if (counted || !item || listened == 0) return;
+        const double needed = item->duration > 0 ? std::min(item->duration / 2, 240.0) : 240.0;
+        if (static_cast<double>(listened) / rate < needed) return;
+        counted = true;
+        if (played.size() < 1000) played.push_back(item->track);
+    }
+    void listenAgain() {
+        listened = 0;
+        counted = false;
+    }
 
     std::int64_t failedTrack = 0;
     std::uint64_t failures = 0;
@@ -177,8 +149,13 @@ struct Player::Impl {
         startAt = std::max(0.0, seconds);
         ringStart = ringCount = 0;
         parts.clear();
-        finished = !queue.currentItem();
+        const auto* item = queue.currentItem();
+        finished = !item;
         if (finished) playing = false;
+        if (const auto key = item ? item->key : 0; key != listenedKey) {
+            listenedKey = key;
+            listenAgain();
+        }
         gain = 0;
         wake.notify_all();
         ready.notify_all();
@@ -200,27 +177,35 @@ struct Player::Impl {
     std::size_t take(float* out, std::size_t frames) {
         std::scoped_lock lock(mutex);
         std::size_t done = 0;
-        const float target = playing ? volume * volume : 0;  // squared: closer to how loudness is heard
+        // Squared, because that is closer to how loudness is heard.
+        const auto target = [&] { return playing ? volume * volume * (parts.empty() ? 1 : parts.front().level) : 0; };
         const float step = 1.0f / (static_cast<float>(rate) * 0.01f);
         // After a pause the sound fades for up to 10 ms and then stops.
         while (done < frames && ringCount > 0 && (playing || gain > 0)) {
-            gain = gain < target ? std::min(target, gain + step) : std::max(target, gain - step);
+            const float aim = target();
+            gain = gain < aim ? std::min(aim, gain + step) : std::max(aim, gain - step);
             out[done * 2] = ring[ringStart * 2] * gain;
             out[done * 2 + 1] = ring[ringStart * 2 + 1] * gain;
             ringStart = (ringStart + 1) % (ring.size() / kChannels);
             --ringCount;
             ++heard;
             ++done;
+            ++listened;
             if (parts.size() > 1 && heard >= parts[1].start) {
+                countPlay();
                 parts.pop_front();
                 queue.select(parts.front().key);
+                listenedKey = parts.front().key;
+                listenAgain();
             }
         }
+        countPlay();
         if (ringCount == 0 && finished && playing) {
             // The end of the queue: stop, ready to play again from the top.
             playing = false;
             if (!queue.items().empty()) queue.select(queue.items().front().key);
             restart(0);
+            listenAgain();
         }
         wake.notify_one();
         return done;
@@ -288,6 +273,7 @@ struct Player::Impl {
                 lock.unlock();
                 decoder = Decoder::open(next.path);
                 if (decoder && from > 0 && !decoder->seek(from)) decoder->seek(0);
+                const float level = decoder ? levelFor(next.track) : 1;
                 lock.lock();
                 if (myEpoch != epoch) continue;
                 if (stamp != orderStamp) {  // the order changed meanwhile, so choose again
@@ -296,7 +282,7 @@ struct Player::Impl {
                 }
                 key = next.key;
                 if (decoder) {
-                    parts.push_back({key, heard + ringCount, from});
+                    parts.push_back({key, heard + ringCount, from, next.track, level});
                     if (parts.size() == 1) queue.select(key);
                 } else {
                     ++failedInARow;
@@ -370,7 +356,7 @@ Player::~Player() {
 
 bool Player::canPlay(const std::filesystem::path& file) {
     static constexpr std::array others{u8".m4a", u8".ogg", u8".oga", u8".opus", u8".wma", u8".aif", u8".aiff"};
-    return isBuiltIn(file) || std::ranges::find(others, extension(file)) != others.end();
+    return isBuiltIn(file) || std::ranges::find(others, lowerExtension(file)) != others.end();
 }
 
 void Player::setQueue(std::vector<QueueItem> items, std::size_t start, bool play, double position) {
@@ -482,6 +468,33 @@ bool Player::seek(double seconds) {
 void Player::setVolume(float volume) {
     std::scoped_lock lock(impl_->mutex);
     if (std::isfinite(volume)) impl_->volume = std::clamp(volume, 0.0f, 1.0f);
+}
+
+void Player::setLevels(std::function<float(std::int64_t)> levelOf) {
+    {
+        std::scoped_lock lock(impl_->levelMutex);
+        impl_->levelOf = std::move(levelOf);
+    }
+    updateLevels();
+}
+
+void Player::updateLevels() {
+    std::vector<std::int64_t> tracks;
+    {
+        std::scoped_lock lock(impl_->mutex);
+        for (const auto& part : impl_->parts) tracks.push_back(part.track);
+    }
+    for (const auto track : tracks) {
+        const float level = impl_->levelFor(track);
+        std::scoped_lock lock(impl_->mutex);
+        for (auto& part : impl_->parts)
+            if (part.track == track) part.level = level;
+    }
+}
+
+std::vector<std::int64_t> Player::takePlayed() {
+    std::scoped_lock lock(impl_->mutex);
+    return std::exchange(impl_->played, {});
 }
 
 void Player::setShuffle(bool on) {

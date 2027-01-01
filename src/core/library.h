@@ -79,6 +79,23 @@ struct FolderContents {
     std::vector<TrackSummary> tracks;  // by file name
 };
 
+// A file whose loudness is not known yet.
+struct Unmeasured {
+    std::int64_t track = 0;
+    std::string path;
+    std::int64_t size = 0, modified = 0;
+};
+
+struct StoredLoudness {
+    double lufs = 0, peak = 0;
+};
+
+struct PlayedTrack {
+    TrackSummary track;
+    std::int64_t last = 0;  // seconds since 1970
+    int times = 0;
+};
+
 struct LibraryCounts {
     int tracks = 0, albums = 0, artists = 0, unavailable = 0;
 };
@@ -129,6 +146,23 @@ public:
     // folders inside it as well, and no folders.
     FolderContents folder(std::int64_t root, const std::string& path, bool inside = false) const;
     std::vector<AttentionItem> needsAttention() const;
+
+    // Loudness, measured once for each version of a file. Tracks in "first" come first.
+    std::optional<Unmeasured> nextUnmeasured(const std::vector<std::int64_t>& first) const;
+    int unmeasured() const;
+    void saveLoudness(const Unmeasured& file, std::optional<StoredLoudness> loudness);  // nothing: cannot be measured
+    std::optional<StoredLoudness> trackLoudness(std::int64_t track) const;
+    // Of the whole album that the track is on, as far as it has been measured.
+    std::optional<StoredLoudness> albumLoudness(std::int64_t track) const;
+
+    // What has been played, by file path like playlists.
+    void recordPlay(std::int64_t track, std::int64_t time);
+    std::vector<PlayedTrack> recentlyPlayed(int limit) const;
+    std::vector<PlayedTrack> mostPlayed(int limit) const;
+    void clearHistory();
+
+    std::string setting(const std::string& name) const;  // "" if it was never set
+    void saveSetting(const std::string& name, const std::string& value);
     std::vector<std::string> trackPaths() const;  // by id
     std::vector<std::int64_t> trackIds(const std::vector<std::string>& paths) const;  // unknown ones are left out
 

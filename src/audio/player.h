@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -61,6 +62,14 @@ public:
     void setShuffle(bool on);
     void setRepeat(Repeat repeat);
     PlayerState state() const;
+
+    // Asks "levelOf" how loud to play each track as it is opened; 1 leaves it as it is. It is
+    // called on another thread. After this returns, the previous function is not called again.
+    void setLevels(std::function<float(std::int64_t track)> levelOf);
+    void updateLevels();  // asks again for what is playing now
+
+    // The tracks that have been heard for long enough since the last call.
+    std::vector<std::int64_t> takePlayed();
 
     // Returns interleaved stereo samples. Shorter than asked if playback stops.
     std::vector<float> render(std::size_t frames);

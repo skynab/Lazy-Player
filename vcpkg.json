@@ -8,6 +8,7 @@
     "doctest",
     "efsw",
     { "name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample"] },
+    "libebur128",
     "mdns",
     "miniaudio",
     "nayuki-qr-code-generator",

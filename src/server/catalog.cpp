@@ -1,5 +1,6 @@
 #include "server/catalog.h"
 
+#include <chrono>
 #include <exception>
 
 #include "audio/player.h"
@@ -56,6 +57,14 @@ std::vector<TrackSummary> Catalog::tracks(const std::vector<std::int64_t>& ids) 
 std::optional<TrackSummary> Catalog::track(std::int64_t id) const {
     auto found = tracks({id});
     return found.empty() ? std::nullopt : std::optional(std::move(found.front()));
+}
+
+void Catalog::recordPlay(std::int64_t track) {
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    changeLists([&](Library& l) {
+        l.recordPlay(track, std::chrono::duration_cast<std::chrono::seconds>(now).count());
+        return 0;
+    });
 }
 
 bool Catalog::addFolder(const std::filesystem::path& folder) {
