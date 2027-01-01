@@ -39,7 +39,7 @@
       if (result !== undefined) apply(result);
       loaded = here;
     };
-    if (view === 'albums' || view === 'search') void use<Album[]>('albums', (r) => (albums = r));
+    if (['albums', 'search', 'years', 'year'].includes(view)) void use<Album[]>('albums', (r) => (albums = r));
     if (view === 'artists' || view === 'search' || view === 'artist') void use<Artist[]>('artists', (r) => (artists = r));
     if (view === 'genres' || view === 'genre') void use<Genre[]>('genres', (r) => (genres = r));
     if (view === 'songs')
@@ -83,6 +83,13 @@
       sort === 'year' ? b.year - a.year || by.compare(a.title, b.title) : by.compare(a.title, b.title),
     );
   });
+  // The newest year first, and albums without a year last.
+  const years = $derived.by(() => {
+    const counts = new Map<number, number>();
+    for (const a of albums) counts.set(a.year, (counts.get(a.year) ?? 0) + 1);
+    return [...counts].sort(([a], [b]) => b - a).map(([id, n]) => ({ id, name: yearName(id), albums: n }));
+  });
+  const yearName = (year: number) => (year ? String(year) : 'Unknown year');
   // Every word must start a word of the name.
   const matches = (name: string) => {
     const names = fold(name).split(/\s+/);
@@ -135,6 +142,12 @@
 {:else if view === 'genres'}
   <h1>Genres</h1>
   {#if genres.length}{@render names(genres, 'genre')}{:else if ready}<p class="muted">None of your music has a genre tag.</p>{/if}
+{:else if view === 'years'}
+  <h1>Years</h1>
+  {#if years.length}{@render names(years, 'year')}{:else if ready}{@render nothing()}{/if}
+{:else if view === 'year'}
+  <h1>{yearName(id)}</h1>
+  <AlbumGrid albums={albums.filter((a) => a.year === id)} />
 {:else if view === 'songs'}
   <h1>Songs</h1>
   {#if songs.length}

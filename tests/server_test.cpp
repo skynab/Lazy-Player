@@ -180,6 +180,12 @@ TEST_CASE("the library can be browsed and searched, without revealing paths") {
     CHECK(f.get("/api/genres").empty());
     CHECK(f.client.Get("/api/artwork/1-1")->status == 404);
     CHECK(f.get("/api/library")["tracks"] == 4);
+    const auto roots = f.get("/api/folders");
+    REQUIRE(roots.size() == 1);
+    const auto inside = f.get("/api/folders/" + std::to_string(roots[0]["root"].get<int>()) + "?path=Ann%2FOne");
+    CHECK(inside["tracks"].size() == 2);
+    const auto text = roots.dump() + inside.dump();
+    CHECK(text.find(toUtf8(f.folder.path.filename())) == std::string::npos);
 }
 
 TEST_CASE("the queue can be played, edited and read") {

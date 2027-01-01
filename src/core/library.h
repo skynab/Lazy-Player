@@ -66,6 +66,19 @@ struct PlaylistItem {
     TrackSummary track;
 };
 
+// A place among the files. "path" is relative to the music folder and uses "/", so it
+// does not tell where that is on the computer.
+struct FolderSummary {
+    std::int64_t root = 0;  // which music folder
+    std::string path, name;
+    int tracks = 0;  // in it and in the folders inside it
+};
+
+struct FolderContents {
+    std::vector<FolderSummary> folders;
+    std::vector<TrackSummary> tracks;  // by file name
+};
+
 struct LibraryCounts {
     int tracks = 0, albums = 0, artists = 0, unavailable = 0;
 };
@@ -111,6 +124,10 @@ public:
     std::vector<TrackSummary> tracksById(const std::vector<std::int64_t>& ids) const;
     std::vector<TrackSummary> search(const std::string& text, int limit = 50) const;
     std::string artwork(const std::string& name) const;  // JPEG data, or ""
+    std::vector<FolderSummary> musicFolders() const;
+    // Looks only in the library, never at the disk. With "inside", lists every track in the
+    // folders inside it as well, and no folders.
+    FolderContents folder(std::int64_t root, const std::string& path, bool inside = false) const;
     std::vector<AttentionItem> needsAttention() const;
     std::vector<std::string> trackPaths() const;  // by id
     std::vector<std::int64_t> trackIds(const std::vector<std::string>& paths) const;  // unknown ones are left out

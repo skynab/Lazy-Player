@@ -26,6 +26,8 @@ For Ubuntu 24.04 and its relatives: `sudo apt install ./LazyPlayer-….deb`
 2. Wait for the scan. A large collection can take a few minutes the first time. You can already play what has been found.
 3. Open **Albums** and play something.
 
+If your folders are tidier than the information inside the files, use **Folders** to browse them as they are on the disk.
+
 New and changed files appear by themselves after a few seconds. Network drives do not always report changes, so use **Scan again** for those.
 
 ## Playing

@@ -9,7 +9,7 @@ The [guide](docs/GUIDE.md) explains how to install and use it. The [plan](docs/P
 - play tracks with no gap between them
 - keep playlists and favourites, and read and write M3U playlist files
 - notice new music by itself
-- search the library, and remember the queue for next time
+- browse by album, artist, genre, year or folder, search everything, and remember the queue for next time
 - play on other computers and phones in the house, in their browser, or use them as a remote control
 
 Copy-protected WMA and M4P files appear in the library but cannot be played.

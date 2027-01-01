@@ -37,6 +37,12 @@ export interface Playlist {
   tracks: number;
   duration: number;
 }
+export interface Folder {
+  root: number;
+  path: string;
+  name: string;
+  tracks: number;
+}
 export type Repeat = 'off' | 'all' | 'one';
 export interface QueueEntry {
   key: number;

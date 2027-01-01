@@ -419,3 +419,33 @@ TEST_CASE("reads M3U files from any system and matches them to the library") {
     CHECK(writeM3u({track}) == "#EXTM3U\n#EXTINF:2,X - Line break\nD:/M/Ann/Two/01 - a.mp3\n");
     CHECK(readM3u(writeM3u({track})) == std::vector<std::string>{library[0]});
 }
+
+TEST_CASE("the library can be browsed by folder") {
+    Music music;
+    for (const char* name : {"loose.mp3", "Ann/b.mp3", "Ann/A.mp3", "Ann/One/01.mp3", "Ann/One/CD2/01.mp3", "ann b/x.mp3", "100%_/x.mp3"})
+        music.add(name, {{"TITLE", name}});
+    music.add(fs::path(u8"Björk 音楽") / "x.mp3");
+    Library library(music.database());
+    REQUIRE(library.addFolder(music.root));
+    library.scan();
+    const auto roots = library.musicFolders();
+    REQUIRE(roots.size() == 1);
+    CHECK(roots[0].name == toUtf8(music.root.filename()));
+    CHECK(roots[0].tracks == 8);
+    const auto names = [](const FolderContents& f) {
+        std::string out;
+        for (const auto& item : f.folders) out += item.name + ":" + std::to_string(item.tracks) + " ";
+        for (const auto& t : f.tracks) out += toUtf8(fromUtf8(t.path).filename()) + " ";
+        return out;
+    };
+    const auto id = roots[0].root;
+    CHECK(names(library.folder(id, "")) == toUtf8(fs::path(u8"100%_:1 Ann:4 ann b:1 Björk 音楽:1 loose.mp3 ")));
+    CHECK(names(library.folder(id, "Ann")) == "One:2 A.mp3 b.mp3 ");
+    CHECK(library.folder(id, "Ann").folders[0].path == "Ann/One");
+    CHECK(names(library.folder(id, "Ann/One/CD2")) == "01.mp3 ");
+    CHECK(library.folder(id, "Ann", true).tracks.size() == 4);
+    CHECK(library.folder(id, "Ann", true).folders.empty());
+    CHECK(names(library.folder(id, "100%_")) == "x.mp3 ");
+    for (const char* wrong : {"An", "Ann/", "..", "../..", "Ann/../Ann", "%", "/"}) CHECK(names(library.folder(id, wrong)).empty());
+    CHECK(names(library.folder(99, "")).empty());
+}

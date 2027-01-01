@@ -6,9 +6,10 @@ Status: approved, using the web-based interface. See the [README](../README.md) 
 
 - Milestone 0 is built and works on Windows. Still to check: a real phone, macOS and Linux.
 - Milestone 1 is built. Still to check: a real music collection.
-- Milestone 2 is built and works on Windows. Still to check: everyday use. Browsing by folder is not done yet, and the "choose a folder" dialog exists only on Windows; other systems use a text box.
+- Milestone 2 is built and works on Windows. Still to check: everyday use. The "choose a folder" dialog exists only on Windows; other systems use a text box.
 - Milestone 3 is built and tested on one Windows PC. Still to check: a real phone, a second computer, and finding other computers over a real network.
 - Milestone 4 is built and works on Windows. Media keys, the tray icon and keeping Linux awake are not done for other systems.
+- Everything in the version 1 list below is now built.
 - Milestone 5: the Windows installer is built and tested. The macOS and Linux packages are written and are first built and tried by GitHub Actions. Still to do before version 1.0: try each package on a clean computer, and decide whether to pay for signing.
 
 ## 1. Main design decision

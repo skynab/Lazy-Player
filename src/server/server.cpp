@@ -84,6 +84,7 @@ json toJson(const ArtistSummary& a) {
 json toJson(const PlaylistSummary& p) {
     return {{"id", p.id}, {"name", p.name}, {"tracks", p.tracks}, {"duration", static_cast<double>(p.durationMs) / 1000}};
 }
+json toJson(const FolderSummary& f) { return {{"root", f.root}, {"path", f.path}, {"name", f.name}, {"tracks", f.tracks}}; }
 json toJson(const PlaylistItem& i) { return {{"item", i.id}, {"track", toJson(i.track)}}; }
 json toJson(const GenreSummary& g) { return {{"id", g.id}, {"name", g.name}, {"albums", g.albums}}; }
 
@@ -672,6 +673,17 @@ struct Server::Impl {
         http.Get(R"(/api/genres/(\d+))", [this](const auto& req, auto& res) {
             const auto id = number(req.matches[1]);
             send(res, catalog.read([&](const Library& l) { return toJson(l.genreAlbums(id)); }));
+        });
+        http.Get("/api/folders", [this](const auto&, auto& res) {
+            send(res, catalog.read([](const Library& l) { return toJson(l.musicFolders()); }));
+        });
+        http.Get(R"(/api/folders/(\d+))", [this](const auto& req, auto& res) {
+            const auto path = req.get_param_value("path");
+            const bool inside = req.has_param("inside");
+            send(res, catalog.read([&](const Library& l) {
+                const auto f = l.folder(number(req.matches[1]), path, inside);
+                return json{{"folders", toJson(f.folders)}, {"tracks", toJson(f.tracks)}};
+            }));
         });
         http.Get("/api/tracks", [this](const auto& req, auto& res) {
             const auto offset = std::clamp<std::int64_t>(number(req.get_param_value("offset")), 0, 100000000);

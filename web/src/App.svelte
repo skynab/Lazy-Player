@@ -8,6 +8,7 @@
   import About from './views/About.svelte';
   import Browse from './views/Browse.svelte';
   import Devices from './views/Devices.svelte';
+  import Folders from './views/Folders.svelte';
   import Help from './views/Help.svelte';
   import LibraryFolders from './views/LibraryFolders.svelte';
   import Playlists from './views/Playlists.svelte';
@@ -21,11 +22,13 @@
     ['artists', 'Artists'],
     ['genres', 'Genres'],
     ['songs', 'Songs'],
+    ['years', 'Years'],
+    ['folders', 'Folders'],
     ['playlists', 'Playlists'],
     ['favourites', 'Favourites'],
     ['search', 'Search'],
   ];
-  const section = $derived({ album: 'albums', artist: 'artists', genre: 'genres', playlist: 'playlists' }[router.view] ?? router.view);
+  const section = $derived({ album: 'albums', artist: 'artists', genre: 'genres', year: 'years', playlist: 'playlists' }[router.view] ?? router.view);
 
   async function submitCode(event: SubmitEvent) {
     event.preventDefault();
@@ -104,6 +107,8 @@
         <Queue />
       {:else if router.view === 'playlists' || router.view === 'playlist' || router.view === 'favourites'}
         <Playlists />
+      {:else if router.view === 'folders'}
+        <Folders />
       {:else if router.view === 'library'}
         <LibraryFolders />
       {:else if router.view === 'help'}

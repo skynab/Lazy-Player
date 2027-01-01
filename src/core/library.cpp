@@ -611,6 +611,67 @@ std::string Library::artwork(const std::string& name) const {
     return out;
 }
 
+std::vector<FolderSummary> Library::musicFolders() const {
+    std::vector<FolderSummary> out;
+    auto& rows = impl_->query(
+        "SELECT f.id, f.path, (SELECT count(*) FROM tracks t WHERE t.folder_id = f.id) FROM folders f ORDER BY f.path");
+    while (rows.executeStep()) {
+        const auto path = fromUtf8(rows.getColumn(1).getString());
+        auto name = toUtf8(path.filename());
+        if (name.empty()) name = toUtf8(path.root_name());  // a whole drive, such as "D:"
+        out.push_back({rows.getColumn(0).getInt64(), "", name.empty() ? "Music" : name, rows.getColumn(2).getInt()});
+    }
+    rows.reset();
+    return out;
+}
+
+FolderContents Library::folder(std::int64_t root, const std::string& path, bool inside) const {
+    FolderContents out;
+    auto& base = impl_->query("SELECT path FROM folders WHERE id = ?", root);
+    const bool known = base.executeStep();
+    auto prefix = known ? base.getColumn(0).getString() : "";
+    base.reset();
+    if (!known) return out;
+
+    constexpr char separator = static_cast<char>(fs::path::preferred_separator);
+    if (!prefix.ends_with(separator)) prefix += separator;
+    if (!path.empty()) {
+        auto local = path;
+        std::ranges::replace(local, '/', separator);
+        prefix += local + separator;
+    }
+    // "t.path > ?" lets the database start at the right place in its index.
+    auto tracks = Impl::readTracks(impl_->query(
+        trackQuery("WHERE t.folder_id = ?1 AND t.path > ?2 AND substr(t.path, 1, length(?2)) = ?2 ORDER BY t.path"),
+        root, prefix));
+
+    struct Child {
+        std::string key;
+        FolderSummary folder;
+    };
+    std::unordered_map<std::string, std::size_t> seen;
+    std::vector<Child> children;
+    std::vector<std::pair<std::string, TrackSummary>> here;
+    for (auto& track : tracks) {
+        const auto rest = track.path.substr(prefix.size());
+        const auto end = rest.find(separator);
+        if (inside || end == std::string::npos) {
+            here.emplace_back(matchKey(rest), std::move(track));
+            continue;
+        }
+        const auto name = rest.substr(0, end);
+        const auto [it, added] = seen.emplace(name, children.size());
+        if (added) children.push_back({matchKey(name), {root, path.empty() ? name : path + "/" + name, name, 0}});
+        ++children[it->second].folder.tracks;
+    }
+    std::ranges::stable_sort(children, {}, &Child::key);
+    // Keep the order of whole folders when listing everything; sort by name inside one.
+    if (!inside) std::ranges::stable_sort(here, {}, &std::pair<std::string, TrackSummary>::first);
+    for (auto& child : children) out.folders.push_back(std::move(child.folder));
+    for (auto& item : here) out.tracks.push_back(std::move(item.second));
+    return out;
+}
+
 std::vector<AttentionItem> Library::needsAttention() const {
     std::vector<AttentionItem> out;
     auto& rows = impl_->query(
