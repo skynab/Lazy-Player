@@ -1,5 +1,6 @@
 <script lang="ts">
   import { get, post, type PlayedTrack } from '../api';
+  import { count, language, t } from '../language.svelte';
   import TrackList from '../parts/TrackList.svelte';
   import { session } from '../session.svelte';
 
@@ -9,7 +10,7 @@
   const list = $derived(lists?.[shown] ?? []);
   const tracks = $derived(list.map((p) => p.track));
   const notes = $derived(
-    Object.fromEntries(list.map((p) => [p.track.id, shown === 'most' ? `${p.times} ${p.times === 1 ? 'time' : 'times'}` : when(p.last)])),
+    Object.fromEntries(list.map((p) => [p.track.id, shown === 'most' ? count(p.times, 'time') : when(p.last)])),
   );
 
   $effect(() => {
@@ -21,8 +22,8 @@
     const date = new Date(seconds * 1000);
     const today = new Date().toDateString() === date.toDateString();
     return today
-      ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-      : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+      ? date.toLocaleTimeString(language(), { hour: '2-digit', minute: '2-digit' })
+      : date.toLocaleDateString(language(), { day: 'numeric', month: 'short' });
   }
 
   async function clear() {
@@ -32,26 +33,26 @@
   }
 </script>
 
-<h1>History</h1>
+<h1>{t('History')}</h1>
 <div class="actions">
-  <button class="button" aria-pressed={shown === 'recent'} onclick={() => (shown = 'recent')}>Recently played</button>
-  <button class="button" aria-pressed={shown === 'most'} onclick={() => (shown = 'most')}>Most played</button>
+  <button class="button" aria-pressed={shown === 'recent'} onclick={() => (shown = 'recent')}>{t('Recently played')}</button>
+  <button class="button" aria-pressed={shown === 'most'} onclick={() => (shown = 'most')}>{t('Most played')}</button>
 </div>
 {#if tracks.length}
   <TrackList {tracks} kind="mixed" {notes} />
   {#if session.host?.isHost}
     <div class="actions end">
       {#if clearing}
-        <span>Forget everything that was played?</span>
-        <button class="button danger" onclick={clear}>Clear history</button>
-        <button class="button" onclick={() => (clearing = false)}>Keep</button>
+        <span>{t('Forget everything that was played?')}</span>
+        <button class="button danger" onclick={clear}>{t('Clear history')}</button>
+        <button class="button" onclick={() => (clearing = false)}>{t('Keep')}</button>
       {:else}
-        <button class="button" onclick={() => (clearing = true)}>Clear history</button>
+        <button class="button" onclick={() => (clearing = true)}>{t('Clear history')}</button>
       {/if}
     </div>
   {/if}
 {:else if lists}
-  <p class="muted">Nothing yet. A song counts once about half of it has played.</p>
+  <p class="muted">{t('Nothing yet. A song counts once about half of it has played.')}</p>
 {/if}
 
 <style>

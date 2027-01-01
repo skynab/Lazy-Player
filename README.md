@@ -13,6 +13,7 @@ The [guide](docs/GUIDE.md) explains how to install and use it. The [plan](docs/P
 - show lyrics from tags or `.lrc` files, and what was played recently and most
 - notice new music by itself
 - browse by album, artist, genre, year or folder, search everything, and remember the queue for next time
+- speak English or Japanese, with room for other languages
 - play on other computers and phones in the house, in their browser, or use them as a remote control
 
 Copy-protected WMA and M4P files appear in the library but cannot be played.
@@ -30,6 +31,15 @@ cmake --preset release
 cmake --build --preset release
 ctest --preset release -j 4
 ```
+
+## Add a language
+
+1. Run `node tools/languages.mjs fr "Français"`, with the language's code and its own name. This makes `web/src/languages/fr.json`, with the English text as the key.
+2. Fill in the empty text. Keep names in braces such as `{title}`, and `**` around bold text. For text with a number, such as `{n} songs`, a language may give a form for each plural: `{"one": "…", "other": "…"}`.
+3. To translate the help page too, copy `docs/GUIDE.md` to `docs/GUIDE.fr.md` and translate it. Otherwise it stays English.
+4. Build. The language is then in the list at the end of the menu.
+
+`node tools/languages.mjs --check` finds missing text. GitHub Actions runs it, so new English text needs a translation in every language; run step 1 again to add the new text to a file.
 
 ## Make the packages
 

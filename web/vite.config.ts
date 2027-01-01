@@ -20,7 +20,7 @@ function guideToHtml(text: string) {
       for (const [tag, mark] of [['ul', /^- /], ['ol', /^\d+\. /]] as const)
         if (lines.every((l) => mark.test(l)))
           return `<${tag}>${lines.map((l) => `<li>${inline(l.replace(mark, ''))}</li>`).join('')}</${tag}>`;
-      if (lines.length > 1 || /^(?:[#>|-]|\*(?!\*))|\]\(/.test(block)) throw new Error(`GUIDE.md: cannot convert: ${lines[0]}`);
+      if (lines.length > 1 || /^(?:[#>|-]|\*(?!\*))|\]\(/.test(block)) throw new Error(`The guide: cannot convert: ${lines[0]}`);
       return `<p>${inline(block)}</p>`;
     })
     .join('\n');
@@ -30,7 +30,7 @@ const guide: Plugin = {
   name: 'guide',
   enforce: 'pre',
   load(id) {
-    if (!id.endsWith('GUIDE.md')) return null;
+    if (!/\/GUIDE(\.[\w-]+)?\.md$/.test(id)) return null;
     this.addWatchFile(id);
     return `export default ${JSON.stringify(guideToHtml(readFileSync(id, 'utf8')))}`;
   },

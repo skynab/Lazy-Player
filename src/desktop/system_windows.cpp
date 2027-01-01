@@ -182,17 +182,19 @@ struct SystemControls::Impl {
         }
     }
 
+    winrt::hstring word(const char* english) const { return winrt::to_hstring(controls.word(english)); }
+
     void showMenu(int x, int y) {
         const auto now = controls.now();
         const HMENU menu = CreatePopupMenu();
         const UINT state = now.loaded ? MF_STRING : MF_STRING | MF_GRAYED;
-        AppendMenuW(menu, MF_STRING, kOpen, L"Open Lazy Player");
+        AppendMenuW(menu, MF_STRING, kOpen, word("Open Lazy Player").c_str());
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, state, kToggle, now.playing ? L"Pause" : L"Play");
-        AppendMenuW(menu, state, kNext, L"Next");
-        AppendMenuW(menu, state, kPrevious, L"Previous");
+        AppendMenuW(menu, state, kToggle, (now.playing ? word("Pause") : word("Play")).c_str());
+        AppendMenuW(menu, state, kNext, word("Next track").c_str());
+        AppendMenuW(menu, state, kPrevious, word("Previous track").c_str());
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, kQuit, L"Quit");
+        AppendMenuW(menu, MF_STRING, kQuit, word("Quit").c_str());
         SetMenuDefaultItem(menu, kOpen, FALSE);
         SetForegroundWindow(window);  // otherwise the menu stays open when clicking elsewhere
         const auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, window, nullptr);
@@ -217,8 +219,9 @@ struct SystemControls::Impl {
         auto note = icon;
         note.uFlags = NIF_INFO;
         note.dwInfoFlags = NIIF_NONE;
-        lstrcpynW(note.szInfoTitle, L"Lazy Player is still running", ARRAYSIZE(note.szInfoTitle));
-        lstrcpynW(note.szInfo, L"Other devices can keep playing your music. To stop it, right-click this icon and choose Quit.",
+        lstrcpynW(note.szInfoTitle, word("Lazy Player is still running").c_str(), ARRAYSIZE(note.szInfoTitle));
+        lstrcpynW(note.szInfo,
+                  word("Other devices can keep playing your music. To stop it, right-click this icon and choose Quit.").c_str(),
                   ARRAYSIZE(note.szInfo));
         Shell_NotifyIconW(NIM_MODIFY, &note);
     }

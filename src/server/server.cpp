@@ -36,6 +36,7 @@ namespace {
 
 using nlohmann::json;
 constexpr const char* kCookie = "lazyplayer";
+constexpr const char* kWords = "words";  // the setting that keeps the tray menu's language
 
 std::string extension(const std::filesystem::path& path) {
     auto ext = toUtf8(path.extension());
@@ -769,6 +770,15 @@ struct Server::Impl {
             if (!options.setStartWithSystem(*on)) return fail(res, 500, "Windows did not allow the change");
             sendStartup(res);
         });
+        // The window tells the tray menu its words, so that all translations are in one place.
+        http.Post("/api/words", [this](const auto& req, auto& res) {
+            const auto words = json::parse(req.body, nullptr, false);
+            const auto isText = [](const json& word) { return word.is_string(); };
+            if (!words.is_object() || req.body.size() > 20000 || !std::ranges::all_of(words, isText))
+                return fail(res, 400, "This cannot be changed here");
+            catalog.change([&](Library& l) { l.saveSetting(kWords, words.dump()); });
+            send(res, json::object());
+        });
         http.Get("/api/covers", [this](const auto&, auto& res) {
             send(res, catalog.read([](const Library& l) {
                 return json{{"missing", toJson(l.albumsWithoutCover())}, {"found", toJson(l.albumsWithFoundCover())}};
@@ -905,6 +915,12 @@ void Server::stop() {
 }
 
 int Server::port() const { return impl_->local.port; }
+std::string Server::word(const std::string& english) const {
+    const auto saved = impl_->catalog.read([](const Library& l) { return l.setting(kWords); });
+    const auto words = json::parse(saved, nullptr, false);
+    return words.is_object() ? words.value(english, english) : english;
+}
+
 bool Server::streaming() const {
     return std::chrono::steady_clock::now().time_since_epoch().count() < impl_->streamingUntil.load();
 }

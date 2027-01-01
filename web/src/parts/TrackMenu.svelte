@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Track } from '../api';
-  import { count } from '../format';
+  import { count, language, t } from '../language.svelte';
   import { session } from '../session.svelte';
 
   // What can be done with one track, or with several at once.
@@ -35,29 +35,29 @@
   <div class="content">
     <h2 id="menu-title">{one ? one.title : count(tracks.length, 'song')}</h2>
     {#if one}
-      <button onclick={() => run(() => session.add(tracks, true))}>Play next</button>
-      <button onclick={() => run(() => session.add(tracks))}>Add to queue</button>
+      <button onclick={() => run(() => session.add(tracks, true))}>{t('Play next')}</button>
+      <button onclick={() => run(() => session.add(tracks))}>{t('Add to queue')}</button>
       {#if one.id > 0}
         <button onclick={() => run(() => session.setFavourite(one, !session.isFavourite(one)))}>
-          {session.isFavourite(one) ? 'Remove from favourites' : 'Add to favourites'}
+          {session.isFavourite(one) ? t('Remove from favourites') : t('Add to favourites')}
         </button>
       {/if}
     {/if}
     {#if known.length}
-      <h3>Add to playlist</h3>
+      <h3>{t('Add to playlist')}</h3>
       <div class="lists">
         {#each session.playlists as playlist (playlist.id)}
           <button onclick={() => run(() => session.playlist('add', { id: playlist.id, tracks: known.map((t) => t.id) }))}>
-            {playlist.name} <span class="muted">{playlist.tracks.toLocaleString()}</span>
+            {playlist.name} <span class="muted">{playlist.tracks.toLocaleString(language())}</span>
           </button>
         {/each}
       </div>
       <form onsubmit={create}>
-        <input bind:value={name} aria-label="Name of a new playlist" placeholder="New playlist" maxlength="100" autocomplete="off" required />
-        <button class="button primary" type="submit">Create</button>
+        <input bind:value={name} aria-label={t('Name of a new playlist')} placeholder={t('New playlist')} maxlength="100" autocomplete="off" required />
+        <button class="button primary" type="submit">{t('Create')}</button>
       </form>
     {/if}
-    <button class="close" onclick={close}>Cancel</button>
+    <button class="close" onclick={close}>{t('Cancel')}</button>
   </div>
 </dialog>
 

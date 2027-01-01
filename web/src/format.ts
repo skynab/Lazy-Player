@@ -7,8 +7,6 @@ export function time(seconds: number) {
     : `${minutes}:${pad(s % 60)}`;
 }
 
-export const count = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
-
 // For matching names as you type: no capitals or accents.
 export const fold = (text: string) =>
   text

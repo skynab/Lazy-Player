@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { get, type Album } from '../api';
   import { Busy, findCover } from '../covers';
-  import { count } from '../format';
+  import { count, fromHost, t } from '../language.svelte';
   import { session } from '../session.svelte';
   import Cover from './Cover.svelte';
 
@@ -23,7 +23,9 @@
   // Returns the reason if the picture could not be used.
   async function save(album: number, picture?: Blob) {
     const response = await fetch(`/api/covers/${album}${picture ? '' : '/remove'}`, { method: 'POST', body: picture });
-    return response.ok ? '' : ((await response.json().catch(() => null))?.error ?? 'The picture could not be saved.');
+    if (response.ok) return '';
+    const why = (await response.json().catch(() => null))?.error;
+    return why ? fromHost(why) : t('The picture could not be saved.');
   }
 
   async function look() {
@@ -34,17 +36,20 @@
     notFound = new Set();
     try {
       for (const [i, album] of albums.entries()) {
-        current = `${i + 1} of ${albums.length}: ${album.title}`;
+        current = t('Looking for {i} of {total}: {title}', { i: i + 1, total: albums.length, title: album.title });
         const picture = await findCover(album, control.signal, (b) => (busy = b));
         if (picture && !(await save(album.id, picture))) found++;
         else notFound = new Set([...notFound, album.id]);
       }
-      message = found === albums.length ? `Found ${count(found, 'cover')}.` : `Found ${found} of ${count(albums.length, 'cover')}.`;
+      message =
+        found === albums.length
+          ? t('Found {covers}.', { covers: count(found, 'cover') })
+          : t('Found {found} of {covers}.', { found, covers: count(albums.length, 'cover') });
     } catch (e) {
-      if (control.signal.aborted) message = `Stopped. Found ${count(found, 'cover')}.`;
+      if (control.signal.aborted) message = t('Stopped. Found {covers}.', { covers: count(found, 'cover') });
       else {
-        const why = e instanceof Busy ? 'MusicBrainz is too busy right now.' : 'The cover sites could not be reached.';
-        message = `${why} Found ${count(found, 'cover')} so far. Try again later.`;
+        const why = e instanceof Busy ? t('MusicBrainz is too busy right now.') : t('The cover sites could not be reached.');
+        message = `${why} ${t('Found {covers} so far. Try again later.', { covers: count(found, 'cover') })}`;
       }
     }
     search = null;
@@ -62,29 +67,29 @@
 
 {#if lists.missing.length || lists.found.length || message}
   <section>
-    <h2>Album covers</h2>
+    <h2>{t('Album covers')}</h2>
     {#if lists.missing.length}
       <p>
-        {count(lists.missing.length, 'album')} without a cover. Lazy Player can look for covers at MusicBrainz and the Cover Art Archive,
-        two free public collections. This sends them the names of these albums and artists, and nothing else.
+        {t('{albums} without a cover.', { albums: count(lists.missing.length, 'album') })}
+        {t('Lazy Player can look for covers at MusicBrainz and the Cover Art Archive, two free public collections. This sends them the names of these albums and artists, and nothing else.')}
       </p>
       {#if search}
-        <button class="button" onclick={() => search?.abort()}>Stop</button>
+        <button class="button" onclick={() => search?.abort()}>{t('Stop')}</button>
       {:else}
-        <button class="button primary" onclick={look}>Look for covers online</button>
+        <button class="button primary" onclick={look}>{t('Look for covers online')}</button>
       {/if}
     {/if}
-    <p aria-live="polite">{search ? `Looking for ${current}${busy ? '. MusicBrainz is busy, so this is waiting to try again.' : ''}` : message}</p>
+    <p aria-live="polite">{search ? `${current}${busy ? ` (${t('MusicBrainz is busy, so this is waiting to try again')})` : ''}` : message}</p>
 
     {#if lists.missing.length}
       <details open={notFound.size > 0}>
-        <summary>Albums without a cover ({lists.missing.length})</summary>
+        <summary>{t('Albums without a cover')} ({lists.missing.length})</summary>
         <ul>
           {#each lists.missing as album (album.id)}
             <li>
-              <span>{album.title}<small class="muted">{album.artist}{notFound.has(album.id) ? ', not found online' : ''}</small></span>
+              <span>{album.title}<small class="muted">{album.artist}{notFound.has(album.id) ? `, ${t('not found online')}` : ''}</small></span>
               <label class="button">
-                Choose a picture
+                {t('Choose a picture')}
                 <input type="file" accept="image/jpeg,image/png,image/gif,image/bmp" onchange={(e) => choose(e, album.id)} />
               </label>
             </li>
@@ -94,14 +99,14 @@
     {/if}
     {#if lists.found.length}
       <details open>
-        <summary>Covers that were added ({lists.found.length})</summary>
-        <p class="muted">These are kept in Lazy Player's library. Your music folder is not changed.</p>
+        <summary>{t('Covers that were added')} ({lists.found.length})</summary>
+        <p class="muted">{t("These are kept in Lazy Player's library. Your music folder is not changed.")}</p>
         <ul>
           {#each lists.found as album (album.id)}
             <li>
               <div class="cover"><Cover artwork={album.artwork} /></div>
               <span>{album.title}<small class="muted">{album.artist}</small></span>
-              <button class="button" aria-label={`Remove the cover of ${album.title}`} onclick={() => remove(album.id)}>Wrong cover</button>
+              <button class="button" aria-label={t('Remove the cover of {title}', { title: album.title })} onclick={() => remove(album.id)}>{t('Wrong cover')}</button>
             </li>
           {/each}
         </ul>

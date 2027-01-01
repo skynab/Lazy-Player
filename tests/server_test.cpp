@@ -265,7 +265,7 @@ TEST_CASE("only the host can see or change music folders and sharing") {
     CHECK(f.client.Get("/api/albums", headers)->status == 200);
     for (const char* path : {"/api/library", "/api/sharing/qr", "/api/hosts", "/api/covers", "/api/startup"})
         CHECK(f.client.Get(path, headers)->status == 404);
-    for (const char* path : {"startup", "covers/1", "covers/1/remove", "history/clear", "playlist-file", "library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove"})
+    for (const char* path : {"startup", "words", "covers/1", "covers/1/remove", "history/clear", "playlist-file", "library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove"})
         CHECK(f.client.Post("/api/" + std::string(path), headers, R"({"path":"/"})", "application/json")->status == 404);
 }
 
@@ -576,6 +576,20 @@ TEST_CASE("starting with the system is off until the host asks for it") {
     allowed = false;
     CHECK(post(R"({"on":true})")->status == 500);
     CHECK_FALSE(on);
+}
+
+TEST_CASE("the tray menu uses the language of the window") {
+    Fixture f(true);
+    CHECK(f.server.word("Quit") == "Quit");
+    REQUIRE(f.post("/api/words", {{"Quit", "終了"}}) == 200);
+    CHECK(f.server.word("Quit") == "終了");
+    CHECK(f.server.word("Play") == "Play");  // not translated
+    CHECK(f.post("/api/words", {{"Quit", 1}}) == 400);
+    CHECK(f.post("/api/words", json::array()) == 400);
+    CHECK(f.server.word("Quit") == "終了");
+
+    Server later(f.player, f.catalog, f.options(false));  // the next run
+    CHECK(later.word("Quit") == "終了");
 }
 
 TEST_CASE("bad folders are refused") {

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { dependencies } from '../../../third_party/dependencies.json';
+  import { later, t } from '../language.svelte';
   import { session } from '../session.svelte';
 
   const groups = [
-    { kind: 'shipped', title: 'Included in Lazy Player' },
-    { kind: 'system', title: 'Provided by your system' },
-    { kind: 'build', title: 'Used only to build and test it' },
+    { kind: 'shipped', title: later('Included in Lazy Player') },
+    { kind: 'system', title: later('Provided by your system') },
+    { kind: 'build', title: later('Used only to build and test it') },
   ];
 
   // Each licence is a file of its own, fetched when it is opened.
@@ -19,33 +20,33 @@
 
   async function load(event: Event, file: string) {
     if (!(event.currentTarget as HTMLDetailsElement).open || texts[file]) return;
-    texts[file] = await files[file]().catch(() => 'The text could not be loaded. Is Lazy Player still open?');
+    texts[file] = await files[file]().catch(() => t('The text could not be loaded. Is Lazy Player still open?'));
   }
 </script>
 
 {#snippet licence(file: string, label: string)}
   <details ontoggle={(e) => load(e, file)}>
     <summary>{label}</summary>
-    <pre>{texts[file] ?? 'Loading…'}</pre>
+    <pre>{texts[file] ?? t('Loading…')}</pre>
   </details>
 {/snippet}
 
 <section>
-  <h1>About Lazy Player</h1>
+  <h1>{t('About Lazy Player')}</h1>
   <p>
-    {session.host ? `Version ${session.host.version}. ` : ''}A home music player, released under the Apache License 2.0. It uses the
-    third-party software listed here.
+    {session.host ? t('Version {version}.', { version: session.host.version }) : ''}
+    {t('A home music player, released under the Apache License 2.0. It uses the third-party software listed here.')}
   </p>
-  {@render licence(own, 'Licence of Lazy Player')}
+  {@render licence(own, t('Licence of Lazy Player'))}
   {#each groups as group (group.kind)}
-    <h2>{group.title}</h2>
+    <h2>{t(group.title)}</h2>
     <ul>
       {#each dependencies.filter((d) => d.kind === group.kind) as d (d.name)}
         <li>
           <a href={d.url} target="_blank" rel="noreferrer">{d.name}</a>
           {d.version}
           <span>{d.licence}. {d.purpose}.</span>
-          {#if files[fileOf(d.name)]}{@render licence(fileOf(d.name), 'Licence text')}{/if}
+          {#if files[fileOf(d.name)]}{@render licence(fileOf(d.name), t('Licence text'))}{/if}
         </li>
       {/each}
     </ul>

@@ -1,27 +1,28 @@
 <script lang="ts">
   import type { Levelling } from '../api';
   import { canKeepScreenOn } from '../background';
-  import { count, time } from '../format';
+  import { time } from '../format';
+  import { count, t } from '../language.svelte';
   import Icon from '../parts/Icon.svelte';
   import { session } from '../session.svelte';
 
   const queue = $derived(session.queue);
   const total = $derived(queue.reduce((sum, e) => sum + e.track.duration, 0));
-  const hostSpeakers = $derived(session.host?.isHost ? "This computer's speakers" : "Host computer's speakers");
+  const hostSpeakers = $derived(session.host?.isHost ? t("This computer's speakers") : t("Host computer's speakers"));
 </script>
 
 <div class="heading">
-  <h1>Queue</h1>
+  <h1>{t('Queue')}</h1>
   {#if queue.length}
     <div class="actions">
-      <button class="button" onclick={() => (session.menu = queue.map((e) => e.track))}>Save as playlist</button>
-      <button class="button" onclick={() => session.clear()}>Clear</button>
+      <button class="button" onclick={() => (session.menu = queue.map((e) => e.track))}>{t('Save as playlist')}</button>
+      <button class="button" onclick={() => session.clear()}>{t('Clear')}</button>
     </div>
   {/if}
 </div>
 
 <fieldset>
-  <legend>Play on</legend>
+  <legend>{t('Play on')}</legend>
   <label>
     <input
       type="radio"
@@ -34,29 +35,29 @@
   </label>
   <label>
     <input type="radio" name="output" checked={!session.onHost} onchange={() => session.choose('here')} />
-    {session.host?.isHost ? 'This window (streaming test)' : 'This device'}
+    {session.host?.isHost ? t('This window (streaming test)') : t('This device')}
   </label>
 </fieldset>
 
 {#if canKeepScreenOn}
   <label class="check">
     <input type="checkbox" checked={session.screenOn} onchange={(e) => session.setScreenOn(e.currentTarget.checked)} />
-    Keep the screen on while music plays
+    {t('Keep the screen on while music plays')}
   </label>
 {/if}
 
 <label class="level">
-  Even volume
+  {t('Even volume')}
   <select
     value={session.host?.levelling.mode ?? 'off'}
     onchange={(e) => session.setLevelling(e.currentTarget.value as Levelling)}
   >
-    <option value="off">Off</option>
-    <option value="albums">Between albums</option>
-    <option value="songs">Between all songs</option>
+    <option value="off">{t('Off')}</option>
+    <option value="albums">{t('Between albums')}</option>
+    <option value="songs">{t('Between all songs')}</option>
   </select>
   {#if session.host?.levelling.mode !== 'off' && session.host?.levelling.left}
-    <span class="muted">Measuring: {count(session.host.levelling.left, 'song')} left</span>
+    <span class="muted">{t('Measuring: {songs} left', { songs: count(session.host.levelling.left, 'song') })}</span>
   {/if}
 </label>
 
@@ -64,12 +65,12 @@
   <button
     class="button round"
     aria-pressed={session.shuffle}
-    aria-label="Shuffle"
-    title="Shuffle"
+    aria-label={t('Shuffle')}
+    title={t('Shuffle')}
     onclick={() => session.toggleShuffle()}><Icon name="shuffle" /></button
   >
   <button class="button" onclick={() => session.cycleRepeat()}>
-    Repeat: {{ off: 'off', all: 'queue', one: 'track' }[session.repeat]}
+    {{ off: t('Repeat: off'), all: t('Repeat: queue'), one: t('Repeat: track') }[session.repeat]}
   </button>
 </div>
 
@@ -82,20 +83,20 @@
           <span class="title">{entry.track.title}</span>
           <span class="muted">{entry.track.artist}</span>
         </button>
-        <button class="small" aria-label={`Move ${entry.track.title} up`} disabled={i === 0} onclick={() => session.move(entry.key, i - 1)}>
+        <button class="small" aria-label={t('Move {title} up', { title: entry.track.title })} disabled={i === 0} onclick={() => session.move(entry.key, i - 1)}>
           <Icon name="up" size={20} />
         </button>
-        <button class="small" aria-label={`Move ${entry.track.title} down`} disabled={i === queue.length - 1} onclick={() => session.move(entry.key, i + 1)}>
+        <button class="small" aria-label={t('Move {title} down', { title: entry.track.title })} disabled={i === queue.length - 1} onclick={() => session.move(entry.key, i + 1)}>
           <Icon name="down" size={20} />
         </button>
-        <button class="small" aria-label={`Remove ${entry.track.title}`} onclick={() => session.remove(entry.key)}>
+        <button class="small" aria-label={t('Remove {title}', { title: entry.track.title })} onclick={() => session.remove(entry.key)}>
           <Icon name="close" size={18} />
         </button>
       </li>
     {/each}
   </ol>
 {:else}
-  <p class="muted">The queue is empty. Play an album, or use “Add” beside any song.</p>
+  <p class="muted">{t('The queue is empty. Play an album, or use “Add” beside any song.')}</p>
 {/if}
 
 <style>

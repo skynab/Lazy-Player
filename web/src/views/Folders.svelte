@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get, type Folder, type Track } from '../api';
-  import { count } from '../format';
+  import { count, t } from '../language.svelte';
   import Icon from '../parts/Icon.svelte';
   import TrackList from '../parts/TrackList.svelte';
   import { router } from '../router.svelte';
@@ -50,20 +50,20 @@
 
 {#if loaded === here}
   {#if parts.length || (root && roots.length > 1)}
-    <nav aria-label="Folder path">
-      <a href="#/folders">Folders</a>
+    <nav aria-label={t('Folder path')}>
+      <a href="#/folders">{t('Folders')}</a>
       {#if roots.length > 1 && parts.length}<span>/</span><a href={link(root, '')}>{rootName}</a>{/if}
       {#each parts.slice(0, -1) as part, i (i)}
         <span>/</span><a href={link(root, parts.slice(0, i + 1).join('/'))}>{part}</a>
       {/each}
     </nav>
   {/if}
-  <h1>{parts.at(-1) ?? (roots.length > 1 && rootName ? rootName : 'Folders')}</h1>
+  <h1>{parts.at(-1) ?? (roots.length > 1 && rootName ? rootName : t('Folders'))}</h1>
   {#if (root || roots.length === 1) && (folders.length || tracks.length)}
     <div class="actions">
-      <button class="button primary" onclick={() => play(false)}>Play all</button>
-      <button class="button round" aria-label="Shuffle" title="Shuffle" onclick={() => play(true)}><Icon name="shuffle" /></button>
-      <button class="button" onclick={async () => (session.menu = await everything())}>Add to playlist</button>
+      <button class="button primary" onclick={() => play(false)}>{t('Play all')}</button>
+      <button class="button round" aria-label={t('Shuffle')} title={t('Shuffle')} onclick={() => play(true)}><Icon name="shuffle" /></button>
+      <button class="button" onclick={async () => (session.menu = await everything())}>{t('Add to playlist')}</button>
     </div>
   {/if}
   {#if folders.length}
@@ -79,7 +79,7 @@
     </ul>
   {/if}
   {#if tracks.length}<TrackList {tracks} kind="mixed" />{/if}
-  {#if !folders.length && !tracks.length}<p class="muted">There is no music here.</p>{/if}
+  {#if !folders.length && !tracks.length}<p class="muted">{t('There is no music here.')}</p>{/if}
 {/if}
 
 <style>

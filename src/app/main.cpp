@@ -203,6 +203,7 @@ int run(const std::vector<std::filesystem::path>& args) {
             lazy::WindowControls controls;
             controls.port = server.port();
             controls.startHidden = tray;
+            controls.word = [&](const std::string& english) { return server.word(english); };
             controls.now = [&] {
                 const auto s = player.state();
                 const auto t = s.key ? catalog.track(s.track) : std::nullopt;

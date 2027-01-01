@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { pair } from './api';
+  import { pair, post } from './api';
   import { keepScreenOn } from './background';
+  import { later, t, trayWords } from './language.svelte';
+  import LanguagePicker from './parts/LanguagePicker.svelte';
   import PlayerBar from './parts/PlayerBar.svelte';
   import TrackMenu from './parts/TrackMenu.svelte';
   import { router } from './router.svelte';
@@ -21,16 +23,16 @@
   // Set when another copy of Lazy Player opened this page in its own window.
   const home = new URLSearchParams(location.search).get('home') ?? '';
   const links = [
-    ['albums', 'Albums'],
-    ['artists', 'Artists'],
-    ['genres', 'Genres'],
-    ['songs', 'Songs'],
-    ['years', 'Years'],
-    ['folders', 'Folders'],
-    ['playlists', 'Playlists'],
-    ['favourites', 'Favourites'],
-    ['history', 'History'],
-    ['search', 'Search'],
+    ['albums', later('Albums')],
+    ['artists', later('Artists')],
+    ['genres', later('Genres')],
+    ['songs', later('Songs')],
+    ['years', later('Years')],
+    ['folders', later('Folders')],
+    ['playlists', later('Playlists')],
+    ['favourites', later('Favourites')],
+    ['history', later('History')],
+    ['search', later('Search')],
   ];
   const section = $derived({ album: 'albums', artist: 'artists', genre: 'genres', year: 'years', playlist: 'playlists' }[router.view] ?? router.view);
 
@@ -64,6 +66,10 @@
   });
   const awake = $derived(session.screenOn && session.now.playing);
   $effect(() => keepScreenOn(awake));
+  const isHost = $derived(session.host?.isHost ?? false);
+  $effect(() => {
+    if (isHost) void post('words', trayWords()).catch(() => {}); // the menu then stays as it was
+  });
   $effect(() => {
     if (router.view === 'pair') void connect();
   });
@@ -72,42 +78,44 @@
 <svelte:window onkeydown={keydown} />
 
 {#snippet goHome()}
-  {#if /^\d{2,5}$/.test(home)}<a href={`http://127.0.0.1:${home}/`}>Back to my own music</a>{/if}
+  {#if /^\d{2,5}$/.test(home)}<a href={`http://127.0.0.1:${home}/`}>{t('Back to my own music')}</a>{/if}
 {/snippet}
 
 {#if session.needsPairing}
   <form class="pair" onsubmit={submitCode}>
-    <h1>Connect this device</h1>
+    <h1>{t('Connect this device')}</h1>
     {#if session.error}<p class="error" role="alert">{session.error}</p>{/if}
-    <label for="code">Enter the pairing code shown on the host computer.</label>
+    <label for="code">{t('Enter the pairing code shown on the host computer.')}</label>
     <input id="code" bind:value={code} maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" required />
-    <button class="button primary" type="submit">Connect</button>
+    <button class="button primary" type="submit">{t('Connect')}</button>
     {@render goHome()}
+    <LanguagePicker />
   </form>
 {:else}
   <div class="shell">
-    <nav aria-label="Library">
+    <nav aria-label={t('Library')}>
       <p class="brand">Lazy Player</p>
       {#each links as [view, label] (view)}
-        <a href={`#/${view}`} aria-current={section === view ? 'page' : undefined}>{label}</a>
+        <a href={`#/${view}`} aria-current={section === view ? 'page' : undefined}>{t(label)}</a>
       {/each}
-      <a class="narrow" href="#/queue" aria-current={section === 'queue' ? 'page' : undefined}>Queue</a>
+      <a class="narrow" href="#/queue" aria-current={section === 'queue' ? 'page' : undefined}>{t('Queue')}</a>
       <div class="rest">
         {@render goHome()}
         {#if session.host?.isHost}
           <a href="#/library" aria-current={section === 'library' ? 'page' : undefined}>
-            Music folders{session.host.library.scanning ? ' (scanning)' : ''}
+            {session.host.library.scanning ? t('Music folders (scanning)') : t('Music folders')}
           </a>
-          <a href="#/share" aria-current={section === 'share' ? 'page' : undefined}>Other devices</a>
+          <a href="#/share" aria-current={section === 'share' ? 'page' : undefined}>{t('Other devices')}</a>
         {/if}
-        <a href="#/help" aria-current={section === 'help' ? 'page' : undefined}>Help</a>
-        <a href="#/about" aria-current={section === 'about' ? 'page' : undefined}>About</a>
+        <a href="#/help" aria-current={section === 'help' ? 'page' : undefined}>{t('Help')}</a>
+        <a href="#/about" aria-current={section === 'about' ? 'page' : undefined}>{t('About')}</a>
+        <LanguagePicker />
       </div>
     </nav>
 
     <main>
       {#if session.error}
-        <p class="error" role="alert">{session.error} <button class="small" onclick={() => (session.error = '')}>Dismiss</button></p>
+        <p class="error" role="alert">{session.error} <button class="small" onclick={() => (session.error = '')}>{t('Dismiss')}</button></p>
       {/if}
       {#if router.view === 'queue'}
         <Queue />
@@ -150,7 +158,7 @@
   nav {
     display: flex;
     flex-direction: column;
-    padding: 18px 12px;
+    padding: 12px;
     border-right: 1px solid var(--line);
     overflow-y: auto;
   }
@@ -161,7 +169,7 @@
   }
   nav a {
     display: block;
-    padding: 10px;
+    padding: 6px 10px;
     border-radius: 8px;
     color: var(--muted);
     text-decoration: none;
@@ -181,6 +189,14 @@
   }
   .narrow {
     display: none;
+  }
+  .rest > :global(select) {
+    margin: 8px 4px 0;
+  }
+  @media (pointer: coarse) {
+    nav a {
+      padding: 10px;
+    }
   }
   main {
     overflow-y: auto;

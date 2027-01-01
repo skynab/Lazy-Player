@@ -1,6 +1,7 @@
 <script lang="ts">
   import { get, type Playlist, type Track } from '../api';
-  import { count, time } from '../format';
+  import { time } from '../format';
+  import { count, fromHost, t } from '../language.svelte';
   import Icon from '../parts/Icon.svelte';
   import TrackList from '../parts/TrackList.svelte';
   import { router } from '../router.svelte';
@@ -73,33 +74,38 @@
       const response = await fetch(`/api/playlist-file?name=${title}`, { method: 'POST', body: await file.arrayBuffer() });
       const body = await response.json();
       if (!response.ok) {
-        message = body.error;
+        message = fromHost(body.error);
         return;
       }
       return body as { found: number; missing: number };
     });
     if (result)
-      message = `Imported ${count(result.found, 'song')}${result.missing ? `. ${count(result.missing, 'song')} in the file could not be found in your library` : ''}.`;
+      message = [
+        t('Imported {songs}.', { songs: count(result.found, 'song') }),
+        result.missing && t('{songs} in the file could not be found in your library.', { songs: count(result.missing, 'song') }),
+      ]
+        .filter(Boolean)
+        .join(' ');
     await session.refresh();
   }
 </script>
 
 {#if view === 'favourites'}
-  <h1>Favourites</h1>
+  <h1>{t('Favourites')}</h1>
   {#if session.favourites.length}
     <div class="actions">
-      <button class="button primary" onclick={() => session.play(session.favourites, 0, false)}>Play all</button>
-      <button class="button round" aria-label="Shuffle" title="Shuffle" onclick={() => session.play(session.favourites, 0, true)}><Icon name="shuffle" /></button>
+      <button class="button primary" onclick={() => session.play(session.favourites, 0, false)}>{t('Play all')}</button>
+      <button class="button round" aria-label={t('Shuffle')} title={t('Shuffle')} onclick={() => session.play(session.favourites, 0, true)}><Icon name="shuffle" /></button>
     </div>
     <TrackList tracks={session.favourites} kind="mixed" />
   {:else}
-    <p class="muted">Nothing here yet. Use the heart beside a song, or its “More” menu on a phone.</p>
+    <p class="muted">{t('Nothing here yet. Use the heart beside a song, or its “…” button on a phone.')}</p>
   {/if}
 {:else if view === 'playlists'}
-  <h1>Playlists</h1>
+  <h1>{t('Playlists')}</h1>
   <form onsubmit={create}>
-    <input bind:value={name} aria-label="Name of a new playlist" placeholder="New playlist" maxlength="100" autocomplete="off" required />
-    <button class="button primary" type="submit">Create</button>
+    <input bind:value={name} aria-label={t('Name of a new playlist')} placeholder={t('New playlist')} maxlength="100" autocomplete="off" required />
+    <button class="button primary" type="submit">{t('Create')}</button>
   </form>
   <ul>
     {#each session.playlists as playlist (playlist.id)}
@@ -113,19 +119,19 @@
   </ul>
   {#if session.host?.isHost}
     <label class="button import">
-      Import a playlist file (M3U)
+      {t('Import a playlist file (M3U)')}
       <input type="file" accept=".m3u,.m3u8" onchange={importFile} />
     </label>
   {/if}
   <p aria-live="polite">{message}</p>
 {:else if missing}
-  <p class="muted">That playlist no longer exists.</p>
+  <p class="muted">{t('That playlist no longer exists')}</p>
 {:else if detail && detail.playlist.id === id}
   {#if editing === 'name'}
     <form onsubmit={rename}>
-      <input bind:value={name} aria-label="Playlist name" maxlength="100" autocomplete="off" required />
-      <button class="button primary" type="submit">Save</button>
-      <button class="button" type="button" onclick={() => (editing = '')}>Cancel</button>
+      <input bind:value={name} aria-label={t('Playlist name')} maxlength="100" autocomplete="off" required />
+      <button class="button primary" type="submit">{t('Save')}</button>
+      <button class="button" type="button" onclick={() => (editing = '')}>{t('Cancel')}</button>
     </form>
   {:else}
     <h1>{detail.playlist.name}</h1>
@@ -133,16 +139,16 @@
   <p class="muted">{count(detail.playlist.tracks, 'song')}, {time(detail.playlist.duration)}</p>
   <div class="actions">
     {#if editing === 'delete'}
-      <span>Delete this playlist? The music files stay.</span>
-      <button class="button danger" onclick={remove}>Delete playlist</button>
-      <button class="button" onclick={() => (editing = '')}>Keep</button>
+      <span>{t('Delete this playlist? The music files stay.')}</span>
+      <button class="button danger" onclick={remove}>{t('Delete playlist')}</button>
+      <button class="button" onclick={() => (editing = '')}>{t('Keep')}</button>
     {:else}
       {#if tracks.length}
-        <button class="button primary" onclick={() => session.play(tracks, 0, false)}>Play</button>
-        <button class="button round" aria-label="Shuffle" title="Shuffle" onclick={() => session.play(tracks, 0, true)}><Icon name="shuffle" /></button>
-        <button class="button" onclick={() => session.add(tracks)}>Add to queue</button>
+        <button class="button primary" onclick={() => session.play(tracks, 0, false)}>{t('Play')}</button>
+        <button class="button round" aria-label={t('Shuffle')} title={t('Shuffle')} onclick={() => session.play(tracks, 0, true)}><Icon name="shuffle" /></button>
+        <button class="button" onclick={() => session.add(tracks)}>{t('Add to queue')}</button>
         {#if session.host?.isHost}
-          <a class="button" href={`/api/playlist-file/${id}`} download={`${detail.playlist.name.replace(/[\\/:*?"<>|]/g, '-')}.m3u8`}>Export</a>
+          <a class="button" href={`/api/playlist-file/${id}`} download={`${detail.playlist.name.replace(/[\\/:*?"<>|]/g, '-')}.m3u8`}>{t('Export')}</a>
         {/if}
       {/if}
       <button
@@ -150,9 +156,9 @@
         onclick={() => {
           name = detail!.playlist.name;
           editing = 'name';
-        }}>Rename</button
+        }}>{t('Rename')}</button
       >
-      <button class="button" onclick={() => (editing = 'delete')}>Delete</button>
+      <button class="button" onclick={() => (editing = 'delete')}>{t('Delete')}</button>
     {/if}
   </div>
   {#if tracks.length}
@@ -161,22 +167,22 @@
         <li class={{ current: session.track?.id === track.id, off: !track.playable }}>
           <button class="row" disabled={!track.playable} onclick={() => session.play(tracks, i)}>
             <span>{track.title}</span>
-            <span class="muted">{track.playable ? track.artist : 'Not available, damaged or protected'}</span>
+            <span class="muted">{track.playable ? track.artist : t('Not available, damaged or protected')}</span>
           </button>
-          <button class="small" aria-label={`Move ${track.title} up`} disabled={i === 0} onclick={() => move(i, -1)}>
+          <button class="small" aria-label={t('Move {title} up', { title: track.title })} disabled={i === 0} onclick={() => move(i, -1)}>
             <Icon name="up" size={20} />
           </button>
-          <button class="small" aria-label={`Move ${track.title} down`} disabled={i === tracks.length - 1} onclick={() => move(i, 1)}>
+          <button class="small" aria-label={t('Move {title} down', { title: track.title })} disabled={i === tracks.length - 1} onclick={() => move(i, 1)}>
             <Icon name="down" size={20} />
           </button>
-          <button class="small" aria-label={`Remove ${track.title}`} onclick={() => session.playlist('remove', { id, item })}>
+          <button class="small" aria-label={t('Remove {title}', { title: track.title })} onclick={() => session.playlist('remove', { id, item })}>
             <Icon name="close" size={18} />
           </button>
         </li>
       {/each}
     </ol>
   {:else}
-    <p class="muted">This playlist is empty. Use “More” beside a song, or “Add to playlist” on an album.</p>
+    <p class="muted">{t('This playlist is empty. Use the “…” button beside a song, or “Add to playlist” on an album.')}</p>
   {/if}
 {/if}
 

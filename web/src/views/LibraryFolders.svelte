@@ -1,18 +1,18 @@
 <script lang="ts">
   import { get, post, type LibraryInfo } from '../api';
-  import { count } from '../format';
+  import { count, fromHost, language, later, t } from '../language.svelte';
   import AlbumCovers from '../parts/AlbumCovers.svelte';
   import { session } from '../session.svelte';
 
   // Provided by the desktop window on Windows.
   const pickFolder = (window as { pickFolder?: () => Promise<string> }).pickFolder;
   const reasons: Record<string, string> = {
-    guessed: 'Tags were missing, so names were taken from the folder or file name',
-    garbled: 'Text is in an old encoding and may look wrong',
-    duplicate: 'The same track appears more than once',
-    protected: 'Copy-protected, so they cannot be played',
-    unreadable: 'Damaged, or not really music files',
-    'no album': 'No album name was found',
+    guessed: later('Tags were missing, so names were taken from the folder or file name'),
+    garbled: later('Text is in an old encoding and may look wrong'),
+    duplicate: later('The same track appears more than once'),
+    protected: later('Copy-protected, so they cannot be played'),
+    unreadable: later('Damaged, or not really music files'),
+    'no album': later('No album name was found'),
   };
 
   let info = $state.raw<LibraryInfo | null>(null);
@@ -45,8 +45,8 @@
   }
 </script>
 
-<h1>Music folders</h1>
-<p>Lazy Player looks for music in these folders and everything inside them. It never changes your files.</p>
+<h1>{t('Music folders')}</h1>
+<p>{t('Lazy Player looks for music in these folders and everything inside them. It never changes your files.')}</p>
 
 {#if info}
   <ul class="folders">
@@ -54,10 +54,10 @@
       <li>
         <span>{folder}</span>
         {#if removing === folder}
-          <button class="button danger" onclick={() => change('remove', folder)}>Remove from library</button>
-          <button class="button" onclick={() => (removing = '')}>Keep</button>
+          <button class="button danger" onclick={() => change('remove', folder)}>{t('Remove from library')}</button>
+          <button class="button" onclick={() => (removing = '')}>{t('Keep')}</button>
         {:else}
-          <button class="button" disabled={library?.scanning} onclick={() => (removing = folder)}>Remove</button>
+          <button class="button" disabled={library?.scanning} onclick={() => (removing = folder)}>{t('Remove')}</button>
         {/if}
       </li>
     {/each}
@@ -65,42 +65,44 @@
 
   <form onsubmit={submit}>
     {#if pickFolder}
-      <button type="button" class="button primary" onclick={browse}>Choose a folder</button>
+      <button type="button" class="button primary" onclick={browse}>{t('Choose a folder')}</button>
     {/if}
-    <label for="path">{pickFolder ? 'Or enter its full path' : 'Full path of a music folder'}</label>
+    <label for="path">{pickFolder ? t('Or enter its full path') : t('Full path of a music folder')}</label>
     <div>
-      <input id="path" bind:value={path} placeholder="D:\Music or /home/me/Music" spellcheck="false" autocomplete="off" required />
-      <button class="button" type="submit">Add</button>
+      <input id="path" bind:value={path} placeholder={t('D:\\Music or /home/me/Music')} spellcheck="false" autocomplete="off" required />
+      <button class="button" type="submit">{t('Add')}</button>
     </div>
   </form>
 
   <section aria-live="polite">
     {#if library?.scanning}
       <p>
-        Scanning{library.total ? `: ${library.done.toLocaleString()} of ${count(library.total, 'new file')}` : ' for changes'}
+        {library.total
+          ? t('Scanning: {done} of {files}', { done: library.done.toLocaleString(language()), files: count(library.total, 'new file') })
+          : t('Scanning for changes')}
       </p>
       <progress max={library.total || undefined} value={library.total ? library.done : undefined}></progress>
     {:else if info.folders.length}
       <p>
         {count(info.tracks, 'track')}, {count(info.albums, 'album')}, {count(info.artists, 'artist')}{info.unavailable
-          ? `. ${count(info.unavailable, 'track')} not available now`
+          ? ` (${t('{tracks} not available now', { tracks: count(info.unavailable, 'track') })})`
           : ''}
       </p>
-      <button class="button" onclick={() => change('scan')}>Scan again</button>
+      <button class="button" onclick={() => change('scan')}>{t('Scan again')}</button>
     {/if}
-    {#if library?.problem}<p class="problem">{library.problem}</p>{/if}
+    {#if library?.problem}<p class="problem">{fromHost(library.problem)}</p>{/if}
   </section>
 
   <AlbumCovers />
 
   {#if Object.keys(info.attention).length}
-    <h2>May need a look</h2>
+    <h2>{t('May need a look')}</h2>
     {#each Object.entries(info.attention) as [reason, files] (reason)}
       <details>
-        <summary>{reasons[reason] ?? reason} ({files.length.toLocaleString()})</summary>
+        <summary>{t(reasons[reason] ?? reason)} ({files.length.toLocaleString(language())})</summary>
         <ul>
           {#each files.slice(0, 500) as file (file)}<li>{file}</li>{/each}
-          {#if files.length > 500}<li>and {(files.length - 500).toLocaleString()} more</li>{/if}
+          {#if files.length > 500}<li>{t('and {n} more', { n: (files.length - 500).toLocaleString(language()) })}</li>{/if}
         </ul>
       </details>
     {/each}

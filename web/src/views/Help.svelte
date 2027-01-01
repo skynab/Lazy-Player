@@ -1,5 +1,9 @@
 <script lang="ts">
-  import guide from '../../../docs/GUIDE.md';
+  import { language } from '../language.svelte';
+
+  const guides = import.meta.glob<string>('../../../docs/GUIDE*.md', { eager: true, import: 'default' });
+  const english = '../../../docs/GUIDE.md';
+  const guide = $derived(guides[`../../../docs/GUIDE.${language()}.md`] ?? guides[english]);
 </script>
 
 <!-- Made from our own guide while building, never from anything a person typed. -->

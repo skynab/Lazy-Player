@@ -30,6 +30,8 @@ If your folders are tidier than the information inside the files, use **Folders*
 
 New and changed files appear by themselves after a few seconds. Network drives do not always report changes, so use **Scan again** for those.
 
+Lazy Player uses your browser's language if it has it, and English if not. To choose another, use the list at the end of the menu. Each device has its own choice.
+
 ## Playing
 
 - Click a song to play it and the songs after it. **Next** plays a song after the current one; **Add** puts it at the end of the queue.

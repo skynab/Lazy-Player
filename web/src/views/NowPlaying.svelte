@@ -1,5 +1,6 @@
 <script lang="ts">
   import { get, type LyricLine } from '../api';
+  import { t } from '../language.svelte';
   import Cover from '../parts/Cover.svelte';
   import { session } from '../session.svelte';
 
@@ -50,7 +51,7 @@
       <p>{track.artist}</p>
       {#if track.albumId}<p><a href={`#/album/${track.albumId}`}>{track.album}</a></p>{/if}
     </div>
-    <section aria-label="Lyrics">
+    <section aria-label={t('Lyrics')}>
       {#if lines.length}
         <ul bind:this={list}>
           {#each lines as line, i (i)}
@@ -64,13 +65,13 @@
           {/each}
         </ul>
       {:else if loaded === id}
-        <p class="muted">No lyrics for this song. Lazy Player shows them if they are in the song's tags, or in an .lrc file with the same name beside it.</p>
+        <p class="muted">{t("No lyrics for this song. Lazy Player shows them if they are in the song's tags, or in an .lrc file with the same name beside it.")}</p>
       {/if}
     </section>
   </div>
 {:else}
-  <h1>Now playing</h1>
-  <p class="muted">Nothing is playing.</p>
+  <h1>{t('Now playing')}</h1>
+  <p class="muted">{t('Nothing is playing.')}</p>
 {/if}
 
 <style>

@@ -1,3 +1,5 @@
+import { fromHost, t } from './language.svelte';
+
 export interface Track {
   id: number;
   title: string;
@@ -115,7 +117,7 @@ async function request(path: string, body?: object): Promise<Response> {
   );
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw new ApiError(response.status, detail?.error ?? 'Something went wrong');
+    throw new ApiError(response.status, detail?.error ? fromHost(detail.error) : t('Something went wrong'));
   }
   return response;
 }

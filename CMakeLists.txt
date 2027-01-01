@@ -52,7 +52,8 @@ find_program(NPM_EXECUTABLE NAMES npm.cmd npm REQUIRED)
 set(WEB_DIR "${CMAKE_SOURCE_DIR}/web")
 set(WEB_OUT "${CMAKE_BINARY_DIR}/web-dist")
 set(WEB_CPP "${CMAKE_BINARY_DIR}/web_assets.cpp")
-file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS "${WEB_DIR}/src/*" "${CMAKE_SOURCE_DIR}/third_party/licenses/*")
+file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS "${WEB_DIR}/src/*" "${CMAKE_SOURCE_DIR}/third_party/licenses/*"
+     "${CMAKE_SOURCE_DIR}/docs/GUIDE*.md")
 
 add_custom_command(
   OUTPUT "${CMAKE_BINARY_DIR}/npm.stamp"
@@ -68,7 +69,7 @@ add_custom_command(
   DEPENDS "${CMAKE_BINARY_DIR}/npm.stamp" ${WEB_SOURCES}
           "${WEB_DIR}/index.html" "${WEB_DIR}/vite.config.ts" "${WEB_DIR}/tsconfig.json"
           "${CMAKE_SOURCE_DIR}/third_party/dependencies.json"
-          "${CMAKE_SOURCE_DIR}/docs/GUIDE.md" "${CMAKE_SOURCE_DIR}/LICENSE"
+          "${CMAKE_SOURCE_DIR}/LICENSE"
           "${CMAKE_SOURCE_DIR}/cmake/EmbedAssets.cmake"
   WORKING_DIRECTORY "${WEB_DIR}" COMMENT "Building web interface" VERBATIM)
 

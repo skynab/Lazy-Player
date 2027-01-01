@@ -12,6 +12,9 @@ import {
   type Track,
 } from './api';
 import { holdPlayback } from './background';
+import { later, t } from './language.svelte';
+
+const kNoHost = later('The host is not responding. Is Lazy Player still open?');
 
 // The host's state, this device's own playback, and one set of controls for both.
 class Session {
@@ -79,7 +82,8 @@ class Session {
     });
     this.#audio.addEventListener('error', () => {
       holdPlayback(false);
-      if (this.#audio.src) this.error = `“${this.track?.title ?? 'This track'}” could not be played on this device.`;
+      if (this.#audio.src) 
+        this.error = t('“{title}” could not be played on this device.', { title: this.track?.title ?? '…' });
     });
     if ('mediaSession' in navigator) {
       navigator.mediaSession.setActionHandler('play', () => void this.toggle(true));
@@ -126,7 +130,7 @@ class Session {
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) this.needsPairing = true;
       else if (e instanceof ApiError) this.error = e.message;
-      else this.error = 'The host is not responding. Is Lazy Player still open?';
+      else this.error = t(kNoHost);
     }
   }
 
@@ -172,10 +176,10 @@ class Session {
     try {
       await this.accept(await get<HostState>('state'));
       this.needsPairing = false;
-      if (this.error.startsWith('The host is not responding')) this.error = '';
+      if (this.error === t(kNoHost)) this.error = '';
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) this.needsPairing = true;
-      else if (!(e instanceof ApiError)) this.error = 'The host is not responding. Is Lazy Player still open?';
+      else if (!(e instanceof ApiError)) this.error = t(kNoHost);
     }
   }
 
@@ -189,7 +193,7 @@ class Session {
       this.output = state.isHost && state.player.available ? 'host' : 'here';
     }
     if (this.#failures !== null && state.player.failures > this.#failures)
-      this.error = `“${state.player.failedTitle}” could not be played and was skipped.`;
+      this.error = t('“{title}” could not be played and was skipped.', { title: state.player.failedTitle });
     this.#failures = state.player.failures;
     if (state.library.lists !== this.#lists) {
       const [playlists, favourites] = await Promise.all([get<Playlist[]>('playlists'), get<Track[]>('favourites')]);
@@ -241,7 +245,7 @@ class Session {
     if (this.onHost) return this.#send('queue/play', { tracks: tracks.map((t) => t.id), start, shuffle });
     const playable = tracks.filter((t) => t.playable);
     if (!playable.length) {
-      this.error = 'None of these tracks can be played yet.';
+      this.error = t('None of these tracks can be played yet.');
       return;
     }
     if (shuffle !== undefined) this.#shuffle = shuffle;
@@ -437,7 +441,7 @@ class Session {
       // Starting another track interrupts this one, which is not a problem.
       if (e instanceof DOMException && e.name === 'AbortError') return;
       holdPlayback(false);
-      this.error = 'This browser could not play the track.';
+      this.error = t('This browser could not play the track.');
     }
   }
 

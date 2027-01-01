@@ -18,6 +18,7 @@ struct WindowControls {
     std::function<NowPlaying()> now;
     std::function<void()> play, pause, next, previous;
     std::function<bool()> keepRunning;  // true if closing the window should leave the program in the tray
+    std::function<std::string(const std::string&)> word;  // translates a word of the tray menu
     bool startHidden = false;  // open in the tray, without a window; Windows only
     int port = 0;  // tells copies of the program apart
 };

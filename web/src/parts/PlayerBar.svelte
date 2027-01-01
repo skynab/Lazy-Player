@@ -1,5 +1,6 @@
 <script lang="ts">
   import { time } from '../format';
+  import { later, t } from '../language.svelte';
   import { router } from '../router.svelte';
   import { session } from '../session.svelte';
   import Cover from './Cover.svelte';
@@ -9,7 +10,9 @@
   let dragging = $state<number | null>(null);
   const now = $derived(session.now);
   const position = $derived(dragging ?? now.position);
-  const repeatLabel = $derived({ off: 'Repeat is off', all: 'Repeating the queue', one: 'Repeating this track' }[session.repeat]);
+  const repeatLabel = $derived(
+    t({ off: later('Repeat is off'), all: later('Repeating the queue'), one: later('Repeating this track') }[session.repeat]),
+  );
 
   async function seek(event: Event) {
     await session.seek(Number((event.currentTarget as HTMLInputElement).value));
@@ -17,10 +20,10 @@
   }
 </script>
 
-<footer aria-label="Player">
+<footer aria-label={t('Player')}>
   <div class="track">
     {#if session.track}
-      <a class="cover" href={router.view === 'now' ? '#/queue' : '#/now'} aria-label="Now playing" title="Now playing">
+      <a class="cover" href={router.view === 'now' ? '#/queue' : '#/now'} aria-label={t('Now playing')} title={t('Now playing')}>
         <Cover artwork={session.track.artwork} />
       </a>
       <div class="names">
@@ -32,7 +35,7 @@
         <span>{session.track.artist}</span>
       </div>
     {:else}
-      <p>Nothing playing</p>
+      <p>{t('Nothing is playing.')}</p>
     {/if}
   </div>
 
@@ -41,21 +44,21 @@
       <button
         class={['icon extra', session.shuffle && 'on']}
         aria-pressed={session.shuffle}
-        aria-label="Shuffle"
-        title="Shuffle"
+        aria-label={t('Shuffle')}
+        title={t('Shuffle')}
         onclick={() => session.toggleShuffle()}><Icon name="shuffle" /></button
       >
-      <button class="icon" aria-label="Previous" title="Previous" disabled={!session.track} onclick={() => session.previous()}>
+      <button class="icon" aria-label={t('Previous track')} title={t('Previous track')} disabled={!session.track} onclick={() => session.previous()}>
         <Icon name="previous" />
       </button>
       <button
         class="icon play"
-        aria-label={now.playing ? 'Pause' : 'Play'}
-        title={now.playing ? 'Pause' : 'Play'}
+        aria-label={now.playing ? t('Pause') : t('Play')}
+        title={now.playing ? t('Pause') : t('Play')}
         disabled={!session.track}
         onclick={() => session.toggle()}><Icon name={now.playing ? 'pause' : 'play'} size={26} /></button
       >
-      <button class="icon" aria-label="Next" title="Next" disabled={!session.track} onclick={() => session.next()}>
+      <button class="icon" aria-label={t('Next track')} title={t('Next track')} disabled={!session.track} onclick={() => session.next()}>
         <Icon name="next" />
       </button>
       <button
@@ -70,8 +73,8 @@
       <span>{time(position)}</span>
       <input
         type="range"
-        aria-label="Position"
-        aria-valuetext={`${time(position)} of ${time(now.duration)}`}
+        aria-label={t('Position')}
+        aria-valuetext={t('{position} of {length}', { position: time(position), length: time(now.duration) })}
         min="0"
         max={now.duration || 1}
         step="0.1"
@@ -89,14 +92,14 @@
     <input
       class="volume"
       type="range"
-      aria-label="Volume"
+      aria-label={t('Volume')}
       min="0"
       max="1"
       step="0.01"
       value={now.volume}
       oninput={(e) => session.setVolume(Number(e.currentTarget.value))}
     />
-    <a class={['icon', router.view === 'queue' && 'on']} href="#/queue" aria-label="Queue" title="Queue">
+    <a class={['icon', router.view === 'queue' && 'on']} href="#/queue" aria-label={t('Queue')} title={t('Queue')}>
       <Icon name="queue" />
     </a>
   </div>

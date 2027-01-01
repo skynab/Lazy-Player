@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Track } from '../api';
   import { time } from '../format';
+  import { t } from '../language.svelte';
   import { session } from '../session.svelte';
   import Icon from './Icon.svelte';
 
@@ -17,7 +18,7 @@
 <ol>
   {#each tracks as track, i (track.id)}
     {#if kind === 'album' && discs && (i === 0 || (tracks[i - 1].disc || 1) !== (track.disc || 1))}
-      <li class="disc">Disc {track.disc || 1}</li>
+      <li class="disc">{t('Disc {n}', { n: track.disc || 1 })}</li>
     {/if}
     <li class={{ current: session.track?.id === track.id, off: !track.playable }}>
       <button class="row" onclick={() => session.play(tracks, i)} disabled={!track.playable}>
@@ -25,7 +26,7 @@
         <span class="name">
           <span class="title">{track.title}</span>
           {#if !track.playable}
-            <span class="sub">Not available, damaged or protected</span>
+            <span class="sub">{t('Not available, damaged or protected')}</span>
           {:else if kind === 'mixed'}
             <span class="sub">{track.artist}{track.album ? `, ${track.album}` : ''}</span>
           {:else if track.artist !== albumArtist}
@@ -39,17 +40,17 @@
           <button
             class={['small wide', session.isFavourite(track) && 'loved']}
             aria-pressed={session.isFavourite(track)}
-            aria-label={`Favourite: ${track.title}`}
+            aria-label={t('Favourite: {title}', { title: track.title })}
             onclick={() => session.setFavourite(track, !session.isFavourite(track))}><Icon name={session.isFavourite(track) ? 'loved' : 'heart'} size={19} /></button
           >
         {/if}
-        <button class="small wide" onclick={() => session.add([track], true)} aria-label={`Play ${track.title} next`}>
-          Next
+        <button class="small wide" onclick={() => session.add([track], true)} aria-label={t('Play {title} next', { title: track.title })}>
+          {t('Next')}
         </button>
-        <button class="small wide" onclick={() => session.add([track])} aria-label={`Add ${track.title} to the queue`}>
-          Add
+        <button class="small wide" onclick={() => session.add([track])} aria-label={t('Add {title} to the queue', { title: track.title })}>
+          {t('Add')}
         </button>
-        <button class="small" onclick={() => (session.menu = [track])} aria-label={`More for ${track.title}`}>
+        <button class="small" onclick={() => (session.menu = [track])} aria-label={t('More for {title}', { title: track.title })}>
           <Icon name="more" size={20} />
         </button>
       {/if}
