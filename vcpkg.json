@@ -7,6 +7,10 @@
     { "name": "cpp-httplib", "default-features": false },
     "doctest",
     "miniaudio",
-    "nlohmann-json"
+    "nlohmann-json",
+    { "name": "sqlite3", "features": ["fts5"] },
+    "sqlitecpp",
+    "stb",
+    "taglib"
   ]
 }

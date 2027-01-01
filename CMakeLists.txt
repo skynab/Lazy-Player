@@ -12,7 +12,10 @@ find_package(Threads REQUIRED)
 find_package(httplib CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(doctest CONFIG REQUIRED)
+find_package(taglib CONFIG REQUIRED)
+find_package(SQLiteCpp CONFIG REQUIRED)
 find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
+find_path(STB_INCLUDE_DIR stb_image.h REQUIRED)
 
 # webview is not in vcpkg, so it is pinned to an exact commit (version 0.12.0).
 include(FetchContent)
@@ -80,21 +83,30 @@ add_library(lazy_audio STATIC src/audio/player.cpp)
 target_include_directories(lazy_audio PUBLIC src)
 target_link_libraries(lazy_audio PRIVATE miniaudio_impl)
 
+add_library(lazy_core STATIC src/core/artwork.cpp src/core/grouping.cpp src/core/guess.cpp
+  src/core/library.cpp src/core/tags.cpp src/core/text.cpp)
+target_include_directories(lazy_core PUBLIC src)
+target_include_directories(lazy_core SYSTEM PRIVATE "${STB_INCLUDE_DIR}")
+target_link_libraries(lazy_core PUBLIC Threads::Threads PRIVATE TagLib::tag SQLiteCpp)
+
 add_library(lazy_server STATIC src/server/access.cpp src/server/network.cpp
   src/server/server.cpp "${WEB_CPP}")
 target_link_libraries(lazy_server PUBLIC lazy_audio
   PRIVATE httplib::httplib nlohmann_json::nlohmann_json)
 
-add_executable(lazyplayer src/app/main.cpp src/desktop/window.cpp)
+add_executable(lazyplayer src/app/main.cpp src/app/scan_command.cpp src/desktop/window.cpp)
 target_compile_definitions(lazyplayer PRIVATE LAZY_VERSION="${PROJECT_VERSION}")
-target_link_libraries(lazyplayer PRIVATE lazy_server webview::core)
+target_link_libraries(lazyplayer PRIVATE lazy_core lazy_server webview::core)
 
 # --- Tests ----------------------------------------------------------------------
 enable_testing()
-add_executable(lazy_tests tests/main.cpp tests/player_test.cpp tests/server_test.cpp)
+add_executable(lazy_tests tests/main.cpp tests/library_test.cpp tests/organise_test.cpp
+  tests/player_test.cpp tests/server_test.cpp)
 target_compile_definitions(lazy_tests PRIVATE TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data")
-target_link_libraries(lazy_tests PRIVATE lazy_server doctest::doctest httplib::httplib
+target_link_libraries(lazy_tests PRIVATE lazy_core lazy_server TagLib::tag doctest::doctest httplib::httplib
   nlohmann_json::nlohmann_json)
 # Separate processes, so "ctest -j" can run them at the same time.
+add_test(NAME library COMMAND lazy_tests --source-file=*library_test.cpp)
+add_test(NAME organise COMMAND lazy_tests --source-file=*organise_test.cpp)
 add_test(NAME player COMMAND lazy_tests --source-file=*player_test.cpp)
 add_test(NAME server COMMAND lazy_tests --source-file=*server_test.cpp)

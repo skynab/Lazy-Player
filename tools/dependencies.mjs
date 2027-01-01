@@ -1,6 +1,8 @@
 // Keeps the third-party list honest.
 //   node tools/dependencies.mjs          check, then write THIRD_PARTY_NOTICES.md
 //   node tools/dependencies.mjs --check  check only, for CI
+//   Add --installed build/<preset> to also check every C++ library that was really
+//   installed, including indirect ones.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 process.chdir(new URL('..', import.meta.url).pathname.replace(/^\/(\w:)/, '$1'));
@@ -9,7 +11,8 @@ const readJson = (path) => JSON.parse(read(path));
 
 // No GPL. MPL is allowed because it only covers changes to the library itself.
 const APPROVED = new Set([
-  'MIT', 'MIT-0', 'Unlicense', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'MPL-2.0',
+  'MIT', 'MIT-0', 'Unlicense', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'MPL-1.1', 'MPL-2.0',
+  'Zlib', 'BSL-1.0', 'blessing',
 ]);
 // "A OR B" needs one approved licence; "A AND B" needs both.
 const approved = (licence = '') =>
@@ -32,6 +35,20 @@ for (const d of dependencies) {
 for (const entry of readJson('vcpkg.json').dependencies) {
   const name = entry.name ?? entry;
   if (!find(name, 'vcpkg')) errors.push(`${name} (vcpkg) is not in dependencies.json`);
+}
+
+const at = process.argv.indexOf('--installed');
+if (at > 0) {
+  const status = read(`${process.argv[at + 1]}/vcpkg_installed/vcpkg/status`);
+  for (const block of status.split('\n\n')) {
+    const field = (key) => block.match(new RegExp(`^${key}: (.*)$`, 'm'))?.[1];
+    const name = field('Package');
+    // Skip removed packages, feature entries and vcpkg's own build helpers.
+    if (!name || !field('Version') || !field('Status')?.endsWith(' installed')) continue;
+    if (name.startsWith('vcpkg-')) continue;
+    if (find(name, 'vcpkg')?.version !== field('Version'))
+      errors.push(`${name} ${field('Version')} (installed) is not in dependencies.json with that version`);
+  }
 }
 
 const web = readJson('web/package.json');

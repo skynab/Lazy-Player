@@ -9,6 +9,7 @@
 #include <thread>
 #include <vector>
 
+#include "app/scan_command.h"
 #include "audio/player.h"
 #include "desktop/window.h"
 #include "server/server.h"
@@ -20,6 +21,7 @@ static_assert(std::atomic<bool>::is_always_lock_free);
 
 constexpr const char* kHelp =
     "Usage: lazyplayer [options] [music file]\n"
+    "       lazyplayer scan --help\n"
     "  --share      let paired devices on the home network connect\n"
     "  --headless   run without a window (Ctrl+C to stop)\n"
     "  --port N     use port N (default 7780)\n"
@@ -27,6 +29,9 @@ constexpr const char* kHelp =
     "  --help       show this help\n";
 
 int run(const std::vector<std::filesystem::path>& args) {
+    if (!args.empty() && args[0] == "scan")
+        return lazy::scanCommand({args.begin() + 1, args.end()});
+
     lazy::ServerOptions options;
     std::filesystem::path track;
     bool headless = false;
@@ -110,7 +115,13 @@ int guardedRun(const std::vector<std::filesystem::path>& args) {
 }  // namespace
 
 #ifdef _WIN32
-int wmain(int argc, wchar_t** argv) { return guardedRun({argv + 1, argv + argc}); }
+// Declared here because windows.h is large and defines many macros.
+extern "C" __declspec(dllimport) int __stdcall SetConsoleOutputCP(unsigned int);
+
+int wmain(int argc, wchar_t** argv) {
+    SetConsoleOutputCP(65001);  // UTF-8
+    return guardedRun({argv + 1, argv + argc});
+}
 #else
 int main(int argc, char** argv) { return guardedRun({argv + 1, argv + argc}); }
 #endif

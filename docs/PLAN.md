@@ -2,7 +2,10 @@
 
 Lazy Player scans a folder of music files, organises them by artist, album and genre, and plays them. One computer holds the music. Any other computer or phone in the house can browse the library and play it.
 
-Status: approved, using the web-based interface. Milestone 0 is in progress; see the [README](../README.md) to build it.
+Status: approved, using the web-based interface. See the [README](../README.md) to build it.
+
+- Milestone 0 is built and works on Windows. Still to check: a real phone, macOS and Linux.
+- Milestone 1 is built. Still to check: a real music collection.
 
 ## 1. Main design decision
 

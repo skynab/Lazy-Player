@@ -1,0 +1,507 @@
+#include "core/library.h"
+
+#include <SQLiteCpp/SQLiteCpp.h>
+#include <SQLiteCpp/VariadicBind.h>
+
+#include <algorithm>
+#include <optional>
+#include <stdexcept>
+#include <unordered_map>
+
+#include "core/artwork.h"
+#include "core/grouping.h"
+#include "core/guess.h"
+#include "core/parallel.h"
+#include "core/tags.h"
+#include "core/text.h"
+
+namespace lazy {
+namespace {
+
+namespace fs = std::filesystem;
+constexpr int kSchemaVersion = 1;
+
+constexpr const char* kSchema = R"(
+CREATE TABLE folders (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
+CREATE TABLE artists (id INTEGER PRIMARY KEY, name TEXT NOT NULL, key TEXT NOT NULL UNIQUE,
+  sort TEXT NOT NULL);
+CREATE TABLE artwork (id INTEGER PRIMARY KEY, jpeg BLOB NOT NULL UNIQUE);
+CREATE TABLE albums (
+  id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, title TEXT NOT NULL, sort TEXT NOT NULL,
+  artist_id INTEGER NOT NULL REFERENCES artists(id), year INTEGER NOT NULL,
+  compilation INTEGER NOT NULL, artwork_id INTEGER REFERENCES artwork(id),
+  artwork_checked INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE tracks (
+  id INTEGER PRIMARY KEY, folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+  path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, modified INTEGER NOT NULL,
+  available INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, title TEXT NOT NULL,
+  artist TEXT NOT NULL, main_artist TEXT NOT NULL, album TEXT NOT NULL,
+  album_artist TEXT NOT NULL, year INTEGER NOT NULL, disc INTEGER NOT NULL,
+  track INTEGER NOT NULL, compilation INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
+  guessed INTEGER NOT NULL, garbled INTEGER NOT NULL,
+  album_id INTEGER REFERENCES albums(id) ON DELETE SET NULL);
+CREATE INDEX tracks_album ON tracks(album_id, disc, track);
+CREATE INDEX tracks_folder ON tracks(folder_id);
+CREATE TABLE track_artists (
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  artist_id INTEGER NOT NULL REFERENCES artists(id), position INTEGER NOT NULL,
+  PRIMARY KEY (track_id, position)) WITHOUT ROWID;
+CREATE INDEX track_artists_artist ON track_artists(artist_id);
+CREATE TABLE genres (id INTEGER PRIMARY KEY, name TEXT NOT NULL, key TEXT NOT NULL UNIQUE);
+CREATE TABLE track_genres (
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  genre_id INTEGER NOT NULL REFERENCES genres(id),
+  PRIMARY KEY (track_id, genre_id)) WITHOUT ROWID;
+CREATE VIRTUAL TABLE track_search USING fts5(
+  title, artist, album, tokenize = 'unicode61 remove_diacritics 2');
+)";
+
+struct FoundFile {
+    fs::path path;
+    std::int64_t size = 0;
+    std::int64_t modified = 0;
+};
+
+// Lists music files. A folder that cannot be read is reported and skipped.
+void walk(const fs::path& folder, std::vector<FoundFile>& files, std::vector<std::string>& failed) {
+    std::error_code error;
+    std::vector<fs::path> children;
+    fs::directory_iterator it(folder, error);
+    for (; !error && it != fs::directory_iterator(); it.increment(error)) {
+        std::error_code itemError;
+        const auto type = it->symlink_status(itemError).type();
+        if (itemError) continue;
+        if (type == fs::file_type::directory) {
+            children.push_back(it->path());
+        } else if (isMusicFile(it->path()) && it->is_regular_file(itemError)) {
+            const auto size = it->file_size(itemError);
+            if (itemError) continue;
+            const auto time = it->last_write_time(itemError);
+            if (itemError) continue;
+            files.push_back({it->path(), static_cast<std::int64_t>(size),
+                             static_cast<std::int64_t>(time.time_since_epoch().count())});
+        }
+    }
+    if (error) failed.push_back(toUtf8(folder));
+    for (const auto& child : children) walk(child, files, failed);
+}
+
+bool isInside(fs::path inner, const fs::path& outer) {
+    std::error_code error;
+    while (true) {
+        if (fs::equivalent(inner, outer, error)) return true;
+        const auto parent = inner.parent_path();
+        if (parent == inner || parent.empty()) return false;
+        inner = parent;
+    }
+}
+
+std::string join(const std::vector<std::string>& parts) {
+    std::string out;
+    for (const auto& part : parts) out += (out.empty() ? "" : ", ") + part;
+    return out;
+}
+
+const char* statusName(FileStatus status) {
+    return status == FileStatus::Ok ? "ok" : status == FileStatus::Protected ? "protected" : "unreadable";
+}
+
+// Combines a file's tags with what its name and folders suggest.
+struct TrackRecord {
+    FileTags tags;
+    bool guessed = false;
+};
+
+TrackRecord readTrack(const fs::path& path, const fs::path& root) {
+    TrackRecord r{readTags(path)};
+    auto& t = r.tags;
+    const auto guess = guessFromPath(path.lexically_relative(root));
+    if (t.title.empty()) t.title = guess.title, r.guessed = true;
+    if (t.artists.empty() && !t.albumArtist.empty()) t.artists = {t.albumArtist};
+    if (t.artists.empty() && !guess.artist.empty()) t.artists = {guess.artist}, r.guessed = true;
+    if (t.artists.empty()) t.artists = {"Unknown Artist"};
+    if (t.album.empty() && !guess.album.empty()) t.album = guess.album, r.guessed = true;
+    const int suffix = takeDiscSuffix(t.album);
+    if (t.disc == 0) t.disc = guess.disc ? guess.disc : suffix;
+    if (t.track == 0) t.track = guess.track;
+    return r;
+}
+
+}  // namespace
+
+struct Library::Impl {
+    SQLite::Database db;
+    mutable std::unordered_map<std::string, std::unique_ptr<SQLite::Statement>> statements;
+
+    explicit Impl(const fs::path& path)
+        : db(toUtf8(path), SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE, 5000) {
+        db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
+        const int version = db.execAndGet("PRAGMA user_version").getInt();
+        if (version > kSchemaVersion)
+            throw std::runtime_error("this library was made by a newer version of Lazy Player");
+        if (version == 0) {
+            SQLite::Transaction change(db);
+            db.exec(kSchema);
+            db.exec("PRAGMA user_version = " + std::to_string(kSchemaVersion));
+            change.commit();
+        }
+    }
+
+    // Prepares each statement once.
+    template <typename... Args>
+    SQLite::Statement& query(const std::string& sql, const Args&... args) const {
+        auto& statement = statements[sql];
+        if (!statement) statement = std::make_unique<SQLite::Statement>(db, sql);
+        statement->reset();
+        statement->clearBindings();
+        if constexpr (sizeof...(args) > 0) SQLite::bind(*statement, args...);
+        return *statement;
+    }
+
+    template <typename... Args>
+    void run(const std::string& sql, const Args&... args) {
+        auto& statement = query(sql, args...);
+        while (statement.executeStep()) {}
+        statement.reset();
+    }
+
+    template <typename... Args>
+    std::int64_t number(const std::string& sql, const Args&... args) const {
+        auto& statement = query(sql, args...);
+        const std::int64_t value = statement.executeStep() ? statement.getColumn(0).getInt64() : 0;
+        statement.reset();
+        return value;
+    }
+
+    std::int64_t artistId(const std::string& name) {
+        const auto key = matchKey(name);
+        run("INSERT INTO artists(name, key, sort) VALUES(?, ?, ?) ON CONFLICT(key) DO NOTHING", name,
+            key, sortKey(name));
+        return number("SELECT id FROM artists WHERE key = ?", key);
+    }
+
+    void save(std::int64_t folder, const FoundFile& file, const TrackRecord& record) {
+        const auto& t = record.tags;
+        const auto path = toUtf8(file.path);
+        // The row keeps its id, so playlists survive changes to a file's tags.
+        run("INSERT INTO tracks(folder_id, path, size, modified, status, title, artist, main_artist,"
+            " album, album_artist, year, disc, track, compilation, duration_ms, guessed, garbled)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET"
+            " folder_id=excluded.folder_id, size=excluded.size, modified=excluded.modified,"
+            " available=1, status=excluded.status, title=excluded.title, artist=excluded.artist,"
+            " main_artist=excluded.main_artist, album=excluded.album,"
+            " album_artist=excluded.album_artist, year=excluded.year, disc=excluded.disc,"
+            " track=excluded.track, compilation=excluded.compilation,"
+            " duration_ms=excluded.duration_ms, guessed=excluded.guessed, garbled=excluded.garbled",
+            folder, path, file.size, file.modified, statusName(t.status), t.title, join(t.artists),
+            t.artists.front(), t.album, t.albumArtist, t.year, t.disc, t.track,
+            static_cast<int>(t.compilation), t.durationMs, static_cast<int>(record.guessed),
+            static_cast<int>(t.garbled));
+        const auto id = number("SELECT id FROM tracks WHERE path = ?", path);
+        run("DELETE FROM track_artists WHERE track_id = ?", id);
+        run("DELETE FROM track_genres WHERE track_id = ?", id);
+        for (std::size_t i = 0; i < t.artists.size(); ++i)
+            run("INSERT INTO track_artists VALUES(?, ?, ?)", id, artistId(t.artists[i]),
+                static_cast<int>(i));
+        for (const auto& genre : t.genres) {
+            const auto key = matchKey(genre);
+            run("INSERT INTO genres(name, key) VALUES(?, ?) ON CONFLICT(key) DO NOTHING", genre, key);
+            run("INSERT OR IGNORE INTO track_genres SELECT ?, id FROM genres WHERE key = ?", id, key);
+        }
+        // Its album may have a new cover.
+        run("UPDATE albums SET artwork_checked = 0 WHERE id = (SELECT album_id FROM tracks WHERE id = ?)",
+            id);
+    }
+
+    void scanFolder(std::int64_t folder, const fs::path& root, ScanResult& result,
+                    const Progress& progress) {
+        std::error_code error;
+        if (!fs::is_directory(root, error)) {
+            // For example an unplugged drive. Keep everything, marked as unavailable.
+            result.offlineFolders.push_back(toUtf8(root));
+            result.missing += db.exec("UPDATE tracks SET available = 0 WHERE available = 1 AND folder_id = " +
+                                      std::to_string(folder));
+            return;
+        }
+        struct Known {
+            std::int64_t id, size, modified;
+            bool available, seen = false;
+        };
+        std::unordered_map<std::string, Known> known;
+        auto& rows = query("SELECT path, id, size, modified, available FROM tracks WHERE folder_id = ?", folder);
+        while (rows.executeStep())
+            known[rows.getColumn(0).getString()] = {rows.getColumn(1).getInt64(), rows.getColumn(2).getInt64(),
+                                                    rows.getColumn(3).getInt64(), rows.getColumn(4).getInt() != 0};
+        rows.reset();
+
+        std::vector<FoundFile> files;
+        walk(root, files, result.unreadableFolders);
+        result.found += static_cast<int>(files.size());
+
+        std::vector<FoundFile> toRead;
+        {
+            SQLite::Transaction change(db);
+            for (auto& file : files) {
+                const auto it = known.find(toUtf8(file.path));
+                if (it != known.end()) it->second.seen = true;
+                if (it == known.end()) {
+                    ++result.added;
+                    toRead.push_back(std::move(file));
+                } else if (it->second.size != file.size || it->second.modified != file.modified) {
+                    ++result.updated;
+                    toRead.push_back(std::move(file));
+                } else {
+                    ++result.unchanged;
+                    if (!it->second.available)
+                        run("UPDATE tracks SET available = 1 WHERE id = ?", it->second.id);
+                }
+            }
+            for (const auto& [path, track] : known) {
+                if (track.seen || !track.available) continue;
+                run("UPDATE tracks SET available = 0 WHERE id = ?", track.id);
+                ++result.missing;
+            }
+            change.commit();
+        }
+
+        constexpr std::size_t kBatch = 200;  // saved as we go, so an interrupted scan can resume
+        for (std::size_t start = 0; start < toRead.size(); start += kBatch) {
+            const auto count = std::min(kBatch, toRead.size() - start);
+            std::vector<TrackRecord> records(count);
+            parallelFor(count, [&](std::size_t i) { records[i] = readTrack(toRead[start + i].path, root); });
+            SQLite::Transaction change(db);
+            for (std::size_t i = 0; i < count; ++i) save(folder, toRead[start + i], records[i]);
+            change.commit();
+            if (progress) progress(static_cast<int>(start + count), static_cast<int>(toRead.size()));
+        }
+    }
+
+    void regroup() {
+        std::vector<TrackTags> tracks;
+        auto& rows = query(
+            "SELECT id, path, album, album_artist, main_artist, year, compilation FROM tracks ORDER BY id");
+        while (rows.executeStep()) {
+            auto folder = fromUtf8(rows.getColumn(1).getString()).parent_path();
+            if (discFolder(toUtf8(folder.filename()))) folder = folder.parent_path();
+            tracks.push_back({rows.getColumn(0).getInt64(), toUtf8(folder), rows.getColumn(2).getString(),
+                              rows.getColumn(3).getString(), rows.getColumn(4).getString(),
+                              rows.getColumn(5).getInt(), rows.getColumn(6).getInt() != 0});
+        }
+        rows.reset();
+
+        SQLite::Transaction change(db);
+        db.exec("CREATE TEMP TABLE IF NOT EXISTS old_albums(track INTEGER PRIMARY KEY, album INTEGER);"
+                "DELETE FROM old_albums;"
+                "INSERT INTO old_albums SELECT id, album_id FROM tracks;"
+                "UPDATE tracks SET album_id = NULL;");
+        for (const auto& group : groupAlbums(tracks)) {
+            run("INSERT INTO albums(key, title, sort, artist_id, year, compilation) VALUES(?,?,?,?,?,?)"
+                " ON CONFLICT(key) DO UPDATE SET title=excluded.title, sort=excluded.sort,"
+                " artist_id=excluded.artist_id, year=excluded.year, compilation=excluded.compilation",
+                group.key, group.title, sortKey(group.title), artistId(group.artist), group.year,
+                static_cast<int>(group.compilation));
+            const auto album = number("SELECT id FROM albums WHERE key = ?", group.key);
+            for (const auto track : group.tracks)
+                run("UPDATE tracks SET album_id = ? WHERE id = ?", album, track);
+        }
+        db.exec(
+            // Look for covers again in albums that gained or lost tracks.
+            "UPDATE albums SET artwork_checked = 0 WHERE id IN ("
+            "  SELECT t.album_id FROM tracks t JOIN old_albums o ON o.track = t.id WHERE o.album IS NOT t.album_id"
+            "  UNION SELECT o.album FROM tracks t JOIN old_albums o ON o.track = t.id WHERE o.album IS NOT t.album_id);"
+            "DELETE FROM albums WHERE id NOT IN (SELECT album_id FROM tracks WHERE album_id IS NOT NULL);"
+            "DELETE FROM artists WHERE id NOT IN (SELECT artist_id FROM track_artists)"
+            "  AND id NOT IN (SELECT artist_id FROM albums);"
+            "DELETE FROM genres WHERE id NOT IN (SELECT genre_id FROM track_genres);"
+            "DELETE FROM track_search;"
+            "INSERT INTO track_search(rowid, title, artist, album)"
+            "  SELECT id, title, artist || ' ' || album_artist, album FROM tracks;");
+        change.commit();
+    }
+
+    void updateArtwork() {
+        struct Job {
+            std::int64_t album = 0;
+            bool lookInside = false;
+            std::vector<fs::path> tracks;
+            std::optional<std::string> cover;
+        };
+        std::vector<Job> jobs;
+        auto& rows = query(
+            "SELECT a.id, a.artwork_checked, t.path FROM albums a JOIN tracks t ON t.album_id = a.id"
+            " WHERE t.available = 1 AND (a.artwork_checked = 0 OR a.artwork_id IS NULL)"
+            " ORDER BY a.id, t.disc, t.track, t.id");
+        while (rows.executeStep()) {
+            const auto album = rows.getColumn(0).getInt64();
+            if (jobs.empty() || jobs.back().album != album)
+                jobs.push_back({album, rows.getColumn(1).getInt() == 0, {}, {}});
+            jobs.back().tracks.push_back(fromUtf8(rows.getColumn(2).getString()));
+        }
+        rows.reset();
+
+        constexpr std::size_t kBatch = 50;
+        for (std::size_t start = 0; start < jobs.size(); start += kBatch) {
+            const auto count = std::min(kBatch, jobs.size() - start);
+            parallelFor(count, [&](std::size_t i) {
+                auto& job = jobs[start + i];
+                job.cover = findCover(job.tracks, job.lookInside);
+            });
+            SQLite::Transaction change(db);
+            for (std::size_t i = 0; i < count; ++i) {
+                auto& job = jobs[start + i];
+                if (job.cover) {
+                    auto& insert = query("INSERT INTO artwork(jpeg) VALUES(?) ON CONFLICT(jpeg) DO NOTHING");
+                    insert.bind(1, job.cover->data(), static_cast<int>(job.cover->size()));
+                    insert.executeStep();
+                    insert.reset();
+                    auto& update = query(
+                        "UPDATE albums SET artwork_id = (SELECT id FROM artwork WHERE jpeg = ?) WHERE id = ?");
+                    update.bind(1, job.cover->data(), static_cast<int>(job.cover->size()));
+                    update.bind(2, job.album);
+                    update.executeStep();
+                    update.reset();
+                    job.cover.reset();
+                } else if (job.lookInside) {
+                    run("UPDATE albums SET artwork_id = NULL WHERE id = ?", job.album);
+                }
+                run("UPDATE albums SET artwork_checked = 1 WHERE id = ?", job.album);
+            }
+            change.commit();
+        }
+        db.exec("DELETE FROM artwork WHERE id NOT IN"
+                " (SELECT artwork_id FROM albums WHERE artwork_id IS NOT NULL)");
+    }
+
+    static std::vector<TrackSummary> readTracks(SQLite::Statement& rows) {
+        std::vector<TrackSummary> out;
+        while (rows.executeStep())
+            out.push_back({rows.getColumn(0).getInt64(), rows.getColumn(1).getString(),
+                           rows.getColumn(2).getString(), rows.getColumn(3).getString(),
+                           rows.getColumn(4).getString(), rows.getColumn(5).getInt(),
+                           rows.getColumn(6).getInt(), rows.getColumn(7).getInt64()});
+        rows.reset();
+        return out;
+    }
+};
+
+Library::Library(const fs::path& database) : impl_(std::make_unique<Impl>(database)) {}
+Library::~Library() = default;
+
+bool Library::addFolder(const fs::path& folder) {
+    std::error_code error;
+    if (!fs::is_directory(folder, error)) return false;
+    auto path = fs::absolute(folder).lexically_normal();
+    if (!path.has_filename() && path.has_relative_path()) path = path.parent_path();  // trailing slash
+
+    std::vector<std::pair<std::int64_t, fs::path>> existing;
+    auto& rows = impl_->query("SELECT id, path FROM folders");
+    while (rows.executeStep())
+        existing.emplace_back(rows.getColumn(0).getInt64(), fromUtf8(rows.getColumn(1).getString()));
+    rows.reset();
+    for (const auto& [id, other] : existing)
+        if (isInside(path, other)) return true;
+
+    SQLite::Transaction change(impl_->db);
+    impl_->run("INSERT INTO folders(path) VALUES(?)", toUtf8(path));
+    const auto added = impl_->db.getLastInsertRowid();
+    for (const auto& [id, other] : existing) {
+        if (!isInside(other, path)) continue;
+        impl_->run("UPDATE tracks SET folder_id = ? WHERE folder_id = ?", added, id);
+        impl_->run("DELETE FROM folders WHERE id = ?", id);
+    }
+    change.commit();
+    return true;
+}
+
+std::vector<std::string> Library::folders() const {
+    std::vector<std::string> out;
+    auto& rows = impl_->query("SELECT path FROM folders ORDER BY path");
+    while (rows.executeStep()) out.push_back(rows.getColumn(0).getString());
+    rows.reset();
+    return out;
+}
+
+ScanResult Library::scan(const Progress& progress) {
+    ScanResult result;
+    std::vector<std::pair<std::int64_t, std::string>> list;
+    auto& rows = impl_->query("SELECT id, path FROM folders ORDER BY id");
+    while (rows.executeStep()) list.emplace_back(rows.getColumn(0).getInt64(), rows.getColumn(1).getString());
+    rows.reset();
+    for (const auto& [id, path] : list) impl_->scanFolder(id, fromUtf8(path), result, progress);
+    // Always regroup: it is quick, and completes the work of an interrupted scan.
+    impl_->regroup();
+    impl_->updateArtwork();
+    return result;
+}
+
+LibraryCounts Library::counts() const {
+    const auto count = [&](const char* sql) { return static_cast<int>(impl_->number(sql)); };
+    return {count("SELECT count(*) FROM tracks"), count("SELECT count(*) FROM albums"),
+            count("SELECT count(*) FROM artists"), count("SELECT count(*) FROM tracks WHERE available = 0")};
+}
+
+std::vector<AlbumSummary> Library::albums() const {
+    std::vector<AlbumSummary> out;
+    auto& rows = impl_->query(
+        "SELECT a.id, a.title, r.name, a.year, count(*), max(1, count(DISTINCT max(t.disc, 1))),"
+        " a.artwork_id IS NOT NULL FROM albums a JOIN artists r ON r.id = a.artist_id"
+        " JOIN tracks t ON t.album_id = a.id GROUP BY a.id ORDER BY r.sort, a.year, a.sort");
+    while (rows.executeStep())
+        out.push_back({rows.getColumn(0).getInt64(), rows.getColumn(1).getString(), rows.getColumn(2).getString(),
+                       rows.getColumn(3).getInt(), rows.getColumn(4).getInt(), rows.getColumn(5).getInt(),
+                       rows.getColumn(6).getInt() != 0});
+    rows.reset();
+    return out;
+}
+
+std::vector<TrackSummary> Library::albumTracks(std::int64_t album) const {
+    return Impl::readTracks(impl_->query(
+        "SELECT id, title, artist, album, path, disc, track, duration_ms FROM tracks WHERE album_id = ?"
+        " ORDER BY max(disc, 1), track = 0, track, path", album));
+}
+
+std::vector<TrackSummary> Library::search(const std::string& text, int limit) const {
+    // Every word must match the start of a word. Quoting keeps FTS5 operators out.
+    std::string match, word;
+    for (const char c : tidy(text) + " ") {
+        if (c != ' ') {
+            word += c;
+            if (c == '"') word += c;
+        } else if (!word.empty()) {
+            match += "\"" + word + "\"* ";
+            word.clear();
+        }
+    }
+    if (match.empty()) return {};
+    return Impl::readTracks(impl_->query(
+        "SELECT t.id, t.title, t.artist, t.album, t.path, t.disc, t.track, t.duration_ms"
+        " FROM track_search s JOIN tracks t ON t.id = s.rowid WHERE track_search MATCH ?"
+        " ORDER BY s.rank LIMIT ?", match, limit));
+}
+
+std::string Library::artwork(std::int64_t album) const {
+    auto& rows = impl_->query(
+        "SELECT w.jpeg FROM albums a JOIN artwork w ON w.id = a.artwork_id WHERE a.id = ?", album);
+    std::string out = rows.executeStep() ? rows.getColumn(0).getString() : std::string();
+    rows.reset();
+    return out;
+}
+
+std::vector<AttentionItem> Library::needsAttention() const {
+    std::vector<AttentionItem> out;
+    auto& rows = impl_->query(
+        "SELECT CASE WHEN status <> 'ok' THEN status WHEN garbled THEN 'garbled' WHEN album = ''"
+        " THEN 'no album' ELSE 'guessed' END AS reason, path FROM tracks"
+        " WHERE available = 1 AND (status <> 'ok' OR garbled OR guessed OR album = '')"
+        " UNION ALL "
+        "SELECT 'duplicate', t.path FROM tracks t WHERE t.available = 1 AND t.status = 'ok' AND EXISTS ("
+        "  SELECT 1 FROM tracks o WHERE o.album_id = t.album_id AND o.id < t.id AND o.available = 1"
+        "  AND o.status = 'ok' AND max(o.disc, 1) = max(t.disc, 1) AND o.track = t.track"
+        "  AND o.title = t.title COLLATE NOCASE AND abs(o.duration_ms - t.duration_ms) < 3000)"
+        " ORDER BY 1, 2");
+    while (rows.executeStep()) out.push_back({rows.getColumn(0).getString(), rows.getColumn(1).getString()});
+    rows.reset();
+    return out;
+}
+
+}  // namespace lazy

@@ -61,7 +61,7 @@ jobs:
           set "KEEP=%VCPKG_ROOT%"
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
           set "VCPKG_ROOT=%KEEP%"
-          cmake --preset release && cmake --build --preset release && ctest --preset release -j 4
+          cmake --preset release && cmake --build --preset release && ctest --preset release -j 4 && node tools/dependencies.mjs --check --installed build/release
       - name: Build and test
         if: runner.os != 'Windows'
-        run: cmake --preset release && cmake --build --preset release && ctest --preset release -j 4
+        run: cmake --preset release && cmake --build --preset release && ctest --preset release -j 4 && node tools/dependencies.mjs --check --installed build/release
