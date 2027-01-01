@@ -3,6 +3,7 @@
   import { count, fold, time } from '../format';
   import AlbumGrid from '../parts/AlbumGrid.svelte';
   import Cover from '../parts/Cover.svelte';
+  import Icon from '../parts/Icon.svelte';
   import TrackList from '../parts/TrackList.svelte';
   import { router } from '../router.svelte';
   import { session } from '../session.svelte';
@@ -166,7 +167,7 @@
         <p class="muted">{album.album.year ? `${album.album.year}, ` : ''}{count(album.album.tracks, 'track')}, {time(album.album.duration)}</p>
         <div class="actions">
           <button class="button primary" onclick={() => session.play(album!.tracks, 0, false)}>Play</button>
-          <button class="button" onclick={() => session.play(album!.tracks, 0, true)}>Shuffle</button>
+          <button class="button round" aria-label="Shuffle" title="Shuffle" onclick={() => session.play(album!.tracks, 0, true)}><Icon name="shuffle" /></button>
           <button class="button" onclick={() => session.add(album!.tracks)}>Add to queue</button>
           <button class="button" onclick={() => (session.menu = album!.tracks)}>Add to playlist</button>
         </div>
@@ -180,7 +181,7 @@
     {#if artist.tracks.length}
       <div class="actions">
         <button class="button primary" onclick={() => session.play(artist!.tracks, 0, false)}>Play all</button>
-        <button class="button" onclick={() => session.play(artist!.tracks, 0, true)}>Shuffle</button>
+        <button class="button round" aria-label="Shuffle" title="Shuffle" onclick={() => session.play(artist!.tracks, 0, true)}><Icon name="shuffle" /></button>
       </div>
     {/if}
     <AlbumGrid albums={artist.albums} />

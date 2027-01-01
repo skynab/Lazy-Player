@@ -75,6 +75,16 @@ h2 {
   opacity: 0.45;
   cursor: default;
 }
+.button.round {
+  justify-content: center;
+  width: 42px;
+  padding: 0;
+}
+.button.round[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--hover);
+  color: var(--accent);
+}
 .button.primary,
 .button.primary:hover {
   border-color: var(--accent);

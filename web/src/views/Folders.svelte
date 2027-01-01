@@ -1,6 +1,7 @@
 <script lang="ts">
   import { get, type Folder, type Track } from '../api';
   import { count } from '../format';
+  import Icon from '../parts/Icon.svelte';
   import TrackList from '../parts/TrackList.svelte';
   import { router } from '../router.svelte';
   import { session } from '../session.svelte';
@@ -61,7 +62,7 @@
   {#if (root || roots.length === 1) && (folders.length || tracks.length)}
     <div class="actions">
       <button class="button primary" onclick={() => play(false)}>Play all</button>
-      <button class="button" onclick={() => play(true)}>Shuffle</button>
+      <button class="button round" aria-label="Shuffle" title="Shuffle" onclick={() => play(true)}><Icon name="shuffle" /></button>
       <button class="button" onclick={async () => (session.menu = await everything())}>Add to playlist</button>
     </div>
   {/if}

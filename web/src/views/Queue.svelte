@@ -61,9 +61,13 @@
 </label>
 
 <div class="modes">
-  <button class="button" aria-pressed={session.shuffle} onclick={() => session.toggleShuffle()}>
-    Shuffle: {session.shuffle ? 'on' : 'off'}
-  </button>
+  <button
+    class="button round"
+    aria-pressed={session.shuffle}
+    aria-label="Shuffle"
+    title="Shuffle"
+    onclick={() => session.toggleShuffle()}><Icon name="shuffle" /></button
+  >
   <button class="button" onclick={() => session.cycleRepeat()}>
     Repeat: {{ off: 'off', all: 'queue', one: 'track' }[session.repeat]}
   </button>

@@ -89,7 +89,7 @@
   {#if session.favourites.length}
     <div class="actions">
       <button class="button primary" onclick={() => session.play(session.favourites, 0, false)}>Play all</button>
-      <button class="button" onclick={() => session.play(session.favourites, 0, true)}>Shuffle</button>
+      <button class="button round" aria-label="Shuffle" title="Shuffle" onclick={() => session.play(session.favourites, 0, true)}><Icon name="shuffle" /></button>
     </div>
     <TrackList tracks={session.favourites} kind="mixed" />
   {:else}
@@ -139,7 +139,7 @@
     {:else}
       {#if tracks.length}
         <button class="button primary" onclick={() => session.play(tracks, 0, false)}>Play</button>
-        <button class="button" onclick={() => session.play(tracks, 0, true)}>Shuffle</button>
+        <button class="button round" aria-label="Shuffle" title="Shuffle" onclick={() => session.play(tracks, 0, true)}><Icon name="shuffle" /></button>
         <button class="button" onclick={() => session.add(tracks)}>Add to queue</button>
         {#if session.host?.isHost}
           <a class="button" href={`/api/playlist-file/${id}`} download={`${detail.playlist.name.replace(/[\\/:*?"<>|]/g, '-')}.m3u8`}>Export</a>
