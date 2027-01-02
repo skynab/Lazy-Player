@@ -21,7 +21,8 @@ for (const file of sources.filter((f) => /\.(ts|svelte)$/.test(f))) {
   for (const [, one] of source.matchAll(/(?<![\w.])count\([^'"\n]*?,\s*'([^']+)'\)/g)) used.add(`{n} ${one}s`);
 }
 const errors = [];
-for (const [, text] of read('src/server/server.cpp').matchAll(/fail\(res,\s*\d+,\s*"([^"]+)"\)/g)) used.add(text);
+for (const file of readdirSync(root + 'src/server').filter((f) => f.endsWith('.cpp')).sort())
+  for (const [, text] of read(`src/server/${file}`).matchAll(/fail\(res,\s*\d+,\s*"([^"]+)"\)/g)) used.add(text);
 for (const [, text] of read('src/desktop/system_windows.cpp').matchAll(/\bword\("([^"]+)"\)/g))
   if (!used.has(text)) errors.push(`trayWords in language.svelte.ts lacks "${text}"`);
 
