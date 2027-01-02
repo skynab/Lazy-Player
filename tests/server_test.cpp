@@ -16,6 +16,7 @@
 #include "audio/player.h"
 #include "app/session.h"
 #include "core/files.h"
+#include "core/tags.h"
 #include "core/text.h"
 #include "server/access.h"
 #include "server/catalog.h"
@@ -750,6 +751,30 @@ TEST_CASE("file health works on the host, moves what is in the queue, and can be
     wait();
     CHECK(f.player.queue().at(0).path == old);
     CHECK(fs::exists(old));
+}
+
+TEST_CASE("a song with both another artist and another album spelling is one file to the person") {
+    Fixture f(true);
+    f.addMusic();
+    const auto tag = [&](const char* name, const char* artist, const char* album) {
+        REQUIRE(writeTags(f.folder.path / "music" / name,
+                          {{"TITLE", {}, {name}}, {"ARTIST", {}, {artist}}, {"ALBUM", {}, {album}}}));
+    };
+    tag("Ann/One/01 - a.flac", "Ann", "One");
+    tag("Ann/One/02 - b.mp3", "ANN", "ONE");
+    tag("Ann/Two/01 - c.mp3", "Ann", "One");
+    REQUIRE(f.post("/api/library/scan") == 200);
+    for (int i = 0; i < 500 && f.catalog.status().running; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    REQUIRE_FALSE(f.catalog.status().running);
+
+    const auto response = f.client.Post("/api/health/plan", R"({"tool":"names"})", "application/json");
+    REQUIRE(response);
+    REQUIRE(response->status == 200);
+    const auto items = json::parse(response->body)["items"];
+    CAPTURE(items.dump());
+    REQUIRE(items.size() == 2);
+    CHECK(items[0]["tracks"].size() == 1);
+    CHECK(items[0]["tracks"] == items[1]["tracks"]);
 }
 
 TEST_CASE("other devices cannot reach file health, even when paired by sharing") {

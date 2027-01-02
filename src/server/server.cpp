@@ -822,8 +822,14 @@ struct Server::Impl {
         });
         if (!made || planCancelled) return fail(res, 400, "This cannot be changed here");
         json items = json::array();
-        for (const auto& item : made->items)
+        for (const auto& item : made->items) {
             items.push_back({{"from", item.from}, {"to", item.to}, {"sure", item.sure}, {"files", item.files}});
+            if (made->tool != "names") continue;
+            // A song can need both another artist and another album name, and is still one file.
+            std::set<std::int64_t> tracks;
+            for (const auto& step : item.steps) tracks.insert(step.track);
+            items.back()["tracks"] = tracks;
+        }
         std::scoped_lock lock(healthMutex);
         plan = std::move(made);
         planId = randomId();

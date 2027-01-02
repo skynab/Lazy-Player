@@ -9,6 +9,7 @@
     to: string;
     sure: boolean;
     files: number;
+    tracks?: number[]; // given where one file can be in several items
   }
   interface Plan {
     id: string;
@@ -87,7 +88,11 @@
   const library = $derived(session.host?.library);
   const result = $derived(health?.result);
   const busy = $derived(!!library?.scanning || !!looking);
-  const files = $derived(plan ? plan.items.reduce((n, item, i) => n + (chosen.has(i) ? item.files : 0), 0) : 0);
+  const files = $derived.by(() => {
+    const picked = plan?.items.filter((_, i) => chosen.has(i)) ?? [];
+    const tracks = new Set(picked.flatMap((item) => item.tracks ?? []));
+    return tracks.size + picked.reduce((n, item) => n + (item.tracks ? 0 : item.files), 0);
+  });
 
   $effect(() => {
     void library?.version;
@@ -146,7 +151,7 @@
   const askDelete = () =>
     (asking = {
       title: t('Delete for good'),
-      text: t('{files} that were put aside will be deleted from this computer. This cannot be undone.', { files: count(health!.removed.files, 'file') }),
+      text: t('The duplicates put aside ({files}) will be deleted from this computer. This cannot be undone.', { files: count(health!.removed.files, 'file') }),
       button: t('Delete for good'),
       backup: false,
       run: async () => session.accept(await post<HostState>('health/delete')),

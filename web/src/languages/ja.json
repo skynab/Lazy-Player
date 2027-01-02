@@ -199,7 +199,7 @@
     "Undo the last change": "最後の変更を元に戻す",
     "“{title}” will be taken back: files return to how and where they were.": "「{title}」を取り消します。ファイルは元の状態と場所に戻ります。",
     "Undo": "元に戻す",
-    "{files} that were put aside will be deleted from this computer. This cannot be undone.": "取り除いた{files}をこのパソコンから削除します。この操作は元に戻せません。",
+    "The duplicates put aside ({files}) will be deleted from this computer. This cannot be undone.": "取り除いた重複ファイル（{files}）をこのパソコンから削除します。この操作は元に戻せません。",
     "{n} MB": "{n} MB",
     "Changing your files: {done} of {total}": "ファイルを変更中：{total}件中{done}件",
     "Nothing has been changed yet. Look through the list, and untick what you want to leave as it is.": "まだ何も変更されていません。一覧を確認し、そのままにしたいもののチェックを外してください。",
