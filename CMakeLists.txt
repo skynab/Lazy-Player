@@ -95,8 +95,9 @@ target_include_directories(lazy_audio PUBLIC src)
 target_include_directories(lazy_audio SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS} "${EBUR128_INCLUDE_DIR}")
 target_link_libraries(lazy_audio PRIVATE miniaudio_impl ${FFMPEG_LIBRARIES} "${EBUR128_LIBRARY}")
 
-add_library(lazy_core STATIC src/core/artwork.cpp src/core/files.cpp src/core/grouping.cpp src/core/guess.cpp src/core/health.cpp
-  src/core/library.cpp src/core/lyrics.cpp src/core/playlist_file.cpp src/core/tags.cpp src/core/text.cpp)
+add_library(lazy_core STATIC src/core/artwork.cpp src/core/files.cpp src/core/grouping.cpp src/core/guess.cpp
+  src/core/health_apply.cpp src/core/health_plan.cpp src/core/library.cpp src/core/lyrics.cpp
+  src/core/playlist_file.cpp src/core/tags.cpp src/core/text.cpp)
 target_include_directories(lazy_core PUBLIC src)
 target_include_directories(lazy_core SYSTEM PRIVATE "${STB_INCLUDE_DIR}")
 target_link_libraries(lazy_core PUBLIC Threads::Threads PRIVATE TagLib::tag SQLiteCpp)

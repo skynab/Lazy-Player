@@ -15,6 +15,8 @@ namespace lazy {
 // It works in two steps. A "plan" only looks, and lists what would happen. After a person has
 // agreed, "applyPlan" does just that. Each change is written down in the library before it is
 // made, so "undoLast" can take it back, even after a crash. Nothing is ever overwritten.
+//
+// The plans are in health_plan.cpp, and everything that changes files is in health_apply.cpp.
 
 enum class Layout {
     Keep,         // only rename, in the same folder
