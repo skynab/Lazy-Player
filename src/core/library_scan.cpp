@@ -22,6 +22,7 @@ struct FoundFile {
     fs::path path;
     std::int64_t size = 0;
     std::int64_t modified = 0;
+    bool retry = false;  // has not changed, but could not be read before
 };
 
 // Combines a file's tags with what its name and folders suggest.
@@ -145,13 +146,14 @@ void Library::Impl::scanFolder(std::int64_t folder, const fs::path& root, ScanRe
     }
     struct Known {
         std::int64_t id, size, modified;
-        bool available, seen = false;
+        bool available, unreadable, seen = false;
     };
     std::unordered_map<std::string, Known> known;
-    auto& rows = query("SELECT path, id, size, modified, available FROM tracks WHERE folder_id = ?", folder);
+    auto& rows = query("SELECT path, id, size, modified, available, status = 'unreadable' FROM tracks WHERE folder_id = ?", folder);
     while (rows.executeStep())
         known[rows.getColumn(0).getString()] = {rows.getColumn(1).getInt64(), rows.getColumn(2).getInt64(),
-                                                rows.getColumn(3).getInt64(), rows.getColumn(4).getInt() != 0};
+                                                rows.getColumn(3).getInt64(), rows.getColumn(4).getInt() != 0,
+                                                rows.getColumn(5).getInt() != 0};
     rows.reset();
 
     std::vector<FoundFile> files;
@@ -174,6 +176,11 @@ void Library::Impl::scanFolder(std::int64_t folder, const fs::path& root, ScanRe
                 ++result.unchanged;
                 if (!it->second.available)
                     run("UPDATE tracks SET available = 1 WHERE id = ?", it->second.id);
+                // Another program may have been keeping it to itself.
+                if (it->second.unreadable) {
+                    file.retry = true;
+                    toRead.push_back(std::move(file));
+                }
             }
         }
         for (const auto& [path, track] : known) {
@@ -190,7 +197,14 @@ void Library::Impl::scanFolder(std::int64_t folder, const fs::path& root, ScanRe
         std::vector<TrackRecord> records(count);
         parallelFor(count, [&](std::size_t i) { records[i] = readTrack(toRead[start + i].path, root); });
         Change change(db);
-        for (std::size_t i = 0; i < count; ++i) save(folder, toRead[start + i], records[i]);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& file = toRead[start + i];
+            if (file.retry) {
+                if (records[i].tags.status == FileStatus::Unreadable) continue;
+                --result.unchanged, ++result.updated;
+            }
+            save(folder, file, records[i]);
+        }
         change.commit();
         if (progress && !progress(static_cast<int>(start + count), static_cast<int>(toRead.size()))) {
             result.stopped = true;

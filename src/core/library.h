@@ -13,7 +13,7 @@ struct ScanResult {
     int found = 0;      // music files seen
     int added = 0;
     int updated = 0;
-    int unchanged = 0;  // not opened again
+    int unchanged = 0;  // not opened again, unless it could not be read before
     int missing = 0;    // newly unavailable
     bool stopped = false;  // ended early on request
     std::vector<std::string> offlineFolders;

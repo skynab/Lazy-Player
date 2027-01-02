@@ -7,12 +7,14 @@
 #include <tvariant.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <string>
+#include <thread>
 
 #include "core/artwork.h"
 #include "core/library.h"
@@ -200,6 +202,51 @@ TEST_CASE("problem files are reported and do not stop a scan") {
     CHECK(library.scan().found == 6);
     CHECK(reasons(library) ==
           std::vector<std::string>{"duplicate", "garbled", "protected", "unreadable", "unreadable"});
+}
+
+TEST_CASE("a song can be read many times at once") {
+    Music music;
+    const auto path = music.add("a.flac");
+    std::atomic<int> failed = 0;
+    {
+        std::vector<std::thread> readers;
+        for (int i = 0; i < 4; ++i)
+            readers.emplace_back([&] {
+                for (int n = 0; n < 100; ++n) failed += readTags(path).status != FileStatus::Ok;
+            });
+        for (auto& reader : readers) reader.join();
+    }
+    CHECK(failed.load() == 0);
+}
+
+TEST_CASE("a song that could not be read is tried again by the next scan") {
+    Music music;
+    const auto path = music.add("A/B/01 - One.mp3");
+    const auto time = fs::last_write_time(path);
+    std::string song;
+    { std::ifstream in(path, std::ios::binary); song.assign(std::istreambuf_iterator<char>(in), {}); }
+    // The size and the time stay the same, as when another program was keeping the song to itself.
+    const auto write = [&](const std::string& bytes) {
+        std::ofstream(path, std::ios::binary) << bytes;
+        fs::last_write_time(path, time);
+    };
+    write(std::string(song.size(), 'x'));
+    Library library(music.database());
+    REQUIRE(library.addFolder(music.root));
+    library.scan();
+    CHECK(reasons(library) == std::vector<std::string>{"unreadable"});
+
+    auto result = library.scan();
+    CHECK(result.unchanged == 1);  // still no good
+    CHECK(result.updated == 0);
+    CHECK(reasons(library) == std::vector<std::string>{"unreadable"});
+
+    write(song);
+    result = library.scan();
+    CHECK(result.updated == 1);
+    CHECK(result.unchanged == 0);
+    const auto left = reasons(library);
+    CHECK(std::ranges::find(left, "unreadable") == left.end());
 }
 
 TEST_CASE("covers come from tags first, then from image files") {

@@ -3,6 +3,7 @@
 #include <asfproperties.h>
 #include <fileref.h>
 #include <mp4properties.h>
+#include <tfilestream.h>
 #include <tpropertymap.h>
 #include <tvariant.h>
 
@@ -26,6 +27,15 @@ int leadingNumber(const std::string& text) {
     return std::clamp(value, 0, 9999);
 }
 
+// A file opened for reading only. Given just a path, TagLib asks to write as well, and then
+// Windows lets nobody else open the file, nor us if somebody else has it open.
+struct Reading {
+    TagLib::FileStream stream;  // first, because "file" uses it to the end
+    TagLib::FileRef file;
+    explicit Reading(const std::filesystem::path& path, bool withAudio = false)
+        : stream(path.c_str(), true), file(&stream, withAudio) {}
+};
+
 }  // namespace
 
 bool isMusicFile(const std::filesystem::path& path) {
@@ -38,7 +48,8 @@ bool isMusicFile(const std::filesystem::path& path) {
 
 FileTags readTags(const std::filesystem::path& path) {
     FileTags tags;
-    const TagLib::FileRef file(path.c_str());
+    const Reading reading(path, true);
+    const auto& file = reading.file;
     if (file.isNull() || !file.audioProperties()) {
         if (extension(path) == ".m4p") tags.status = FileStatus::Protected;
         return tags;
@@ -79,7 +90,8 @@ FileTags readTags(const std::filesystem::path& path) {
 }
 
 std::optional<std::string> readPicture(const std::filesystem::path& path) {
-    const TagLib::FileRef file(path.c_str(), false);
+    const Reading reading(path);
+    const auto& file = reading.file;
     if (file.isNull()) return std::nullopt;
     std::optional<std::string> found;
     for (const auto& picture : file.complexProperties("PICTURE")) {
@@ -131,7 +143,7 @@ bool rewrite(const std::filesystem::path& path, const std::function<bool(TagLib:
 }  // namespace
 
 std::vector<std::string> readTagValues(const std::filesystem::path& path, const std::string& field) {
-    return exactValues(TagLib::FileRef(path.c_str(), false), field);
+    return exactValues(Reading(path).file, field);
 }
 
 bool writeTags(const std::filesystem::path& path, const std::vector<TagChange>& changes) {
@@ -173,7 +185,8 @@ bool writePicture(const std::filesystem::path& path, const std::string& jpeg) {
 }
 
 std::string readLyricsTag(const std::filesystem::path& path) {
-    const TagLib::FileRef file(path.c_str(), false);
+    const Reading reading(path);
+    const auto& file = reading.file;
     if (file.isNull()) return {};
     std::string best;
     for (const auto& [name, values] : file.properties()) {
