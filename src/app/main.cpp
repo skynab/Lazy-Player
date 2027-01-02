@@ -184,7 +184,7 @@ int run(const std::vector<std::filesystem::path>& args) {
     std::cout << "This computer: " << url << "\n";
     auto code = server.pairingCode();
     if (server.sharePort())
-        std::cout << "Other devices: " << server.shareUrl() << "\nPairing code:  " << code << "\n";
+        std::cout << "Other devices: " << server.shareUrl() << (code.empty() ? "\nDevices need the password" : "\nPairing code:  " + code) << "\n";
     std::cout << std::flush;
     if (options.share && !server.sharePort())
         std::cerr << "Port " << options.port + 1 << " is in use, so other devices cannot connect.\n";
@@ -195,8 +195,8 @@ int run(const std::vector<std::filesystem::path>& args) {
         while (!quit) {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
             if (!server.sharePort() || server.pairingCode() == code) continue;
-            code = server.pairingCode();  // it changes when a device is removed
-            std::cout << "Pairing code:  " << code << std::endl;
+            code = server.pairingCode();  // it changes when a device is removed or a password is set
+            std::cout << (code.empty() ? "Devices need the password" : "Pairing code:  " + code) << std::endl;
         }
     } else {
         try {

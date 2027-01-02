@@ -67,6 +67,8 @@ Make a playlist on the **Playlists** page, or with the **…** button beside a s
 
 Each device needs the code only once. To stop a device, remove it on the same page.
 
+To use a password of your own in place of the code, set one under **Password** on the same page. Every device then has to enter it before it can connect, also after scanning the QR code. Setting or changing the password disconnects all devices that were paired before. A device that you remove can come back if its user knows the password, so change it to keep them out. If you forget it, just set a new one.
+
 On the **Queue** page, choose where the sound comes out: the device in your hand, or the speakers of the computer that holds the music. With the second choice, the phone is a remote control.
 
 With **This device** chosen, music keeps playing when you lock the phone, and the lock screen shows the song with its buttons. As a remote control, the phone shows nothing on its lock screen. On an Android phone, the **Queue** page can also keep the screen on while music plays. That uses more battery.

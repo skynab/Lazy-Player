@@ -4,6 +4,8 @@
 #include <cctype>
 #include <random>
 
+#include "server/password.h"
+
 namespace lazy {
 namespace {
 
@@ -43,33 +45,39 @@ std::int64_t unixTime() {
 
 std::string newCode() { return randomString(kCodeAlphabet, 6); }
 
-// Takes the same time wherever the first difference is, so timing gives nothing away.
-bool sameSecret(std::string_view a, std::string_view b) {
-    if (a.size() != b.size()) return false;
-    unsigned char difference = 0;
-    for (std::size_t i = 0; i < a.size(); ++i) difference |= static_cast<unsigned char>(a[i] ^ b[i]);
-    return difference == 0;
-}
-
 }  // namespace
 
-Access::Access(std::vector<Device> devices, std::function<void(const std::vector<Device>&)> changed)
-    : code_(newCode()), devices_(std::move(devices)), changed_(std::move(changed)) {}
+Access::Access(std::vector<Device> devices, Changed changed, std::string passwordHash)
+    : code_(newCode()), devices_(std::move(devices)), changed_(std::move(changed)), passwordHash_(std::move(passwordHash)) {}
 
 std::string Access::code() const {
     std::scoped_lock lock(mutex_);
-    return code_;
+    return passwordHash_.empty() ? code_ : "";
 }
 
-std::optional<std::string> Access::pair(std::string_view code, std::string name, Clock::time_point now) {
+bool Access::hasPassword() const {
+    std::scoped_lock lock(mutex_);
+    return !passwordHash_.empty();
+}
+
+void Access::setPassword(const std::string& password) {
+    auto hash = password.empty() ? "" : hashPassword(password);  // slow, so before the lock
+    std::scoped_lock lock(mutex_);
+    passwordHash_ = std::move(hash);
+    if (!passwordHash_.empty()) devices_.clear();
+    code_ = newCode();
+    if (changed_) changed_(devices_, passwordHash_);
+}
+
+std::optional<std::string> Access::pair(std::string_view secret, std::string name, Clock::time_point now) {
     std::string cleaned;
-    for (char c : code)
+    for (char c : secret)
         if (c != ' ' && c != '-')
             cleaned += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
 
     std::scoped_lock lock(mutex_);
     if (now < blockedUntil_) return std::nullopt;
-    if (!sameSecret(cleaned, code_)) {
+    if (!(passwordHash_.empty() ? sameSecret(cleaned, code_) : checkPassword(std::string(secret), passwordHash_))) {
         if (++failures_ >= 5) {
             failures_ = 0;
             blockedUntil_ = now + std::chrono::minutes(1);
@@ -78,7 +86,7 @@ std::optional<std::string> Access::pair(std::string_view code, std::string name,
     }
     failures_ = 0;
     devices_.push_back({randomId(), std::move(name), randomString(kHex, 64), unixTime()});
-    if (changed_) changed_(devices_);
+    if (changed_) changed_(devices_, passwordHash_);
     return devices_.back().token;
 }
 
@@ -89,7 +97,7 @@ bool Access::isPaired(const std::string& token) {
     if (it == devices_.end()) return false;
     if (const auto now = unixTime(); now - it->seen >= 600 || now < it->seen) {
         it->seen = now;
-        if (changed_) changed_(devices_);
+        if (changed_) changed_(devices_, passwordHash_);
     }
     return true;
 }
@@ -103,13 +111,13 @@ bool Access::remove(const std::string& id) {
     std::scoped_lock lock(mutex_);
     if (std::erase_if(devices_, [&](const Device& d) { return d.id == id; }) == 0) return false;
     code_ = newCode();
-    if (changed_) changed_(devices_);
+    if (changed_) changed_(devices_, passwordHash_);
     return true;
 }
 
 void Access::save() const {
     std::scoped_lock lock(mutex_);
-    if (changed_) changed_(devices_);
+    if (changed_) changed_(devices_, passwordHash_);
 }
 
 std::string randomId() { return randomString(kHex, 16); }

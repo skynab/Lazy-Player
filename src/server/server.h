@@ -40,7 +40,7 @@ public:
 
     bool streaming() const;  // true while another program or device is probably playing
     int sharePort() const;  // 0 when not sharing
-    std::string pairingCode() const;
+    std::string pairingCode() const;  // "" if devices need a password instead
     // A word for the host's own menus, in the language its window last used.
     std::string word(const std::string& english) const;
     std::string shareUrl() const;  // "" when not sharing or not on a network

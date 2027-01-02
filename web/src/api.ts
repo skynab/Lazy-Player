@@ -83,7 +83,8 @@ export interface HostState {
   sharing?: {
     on: boolean;
     urls: string[];
-    code: string;
+    code: string; // empty if there is a password
+    password: boolean;
     problem: string;
     devices: { id: string; name: string; seen: number }[];
   };

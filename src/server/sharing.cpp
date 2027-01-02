@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "core/files.h"
+#include "core/text.h"
 #include "server/network.h"
 
 namespace lazy {
@@ -34,6 +35,7 @@ Sharing::Saved Sharing::read(const std::filesystem::path& file) {
     try {
         const auto saved = json::parse(readFile(file));
         out.on = saved.at("on").get<bool>();
+        if (saved.contains("password")) out.passwordHash = saved["password"].get<std::string>();
         for (const auto& d : saved.at("devices")) {
             Device device{d.at("id").get<std::string>(), d.at("name").get<std::string>(),
                           d.at("token").get<std::string>(), d.at("seen").get<std::int64_t>()};
@@ -51,7 +53,9 @@ Sharing::Sharing(const ServerOptions& options, std::function<void(Listener&)> ro
 
 Sharing::Sharing(const ServerOptions& options, std::function<void(Listener&)> routes, Saved saved)
     : options_(options), routes_(std::move(routes)), remembered_(saved.on),
-      access_(std::move(saved.devices), [this](const std::vector<Device>& devices) { save(devices); }) {}
+      access_(std::move(saved.devices),
+              [this](const std::vector<Device>& devices, const std::string& hash) { save(devices, hash); },
+              std::move(saved.passwordHash)) {}
 
 bool Sharing::remembered() const {
     std::scoped_lock lock(mutex_);
@@ -59,13 +63,15 @@ bool Sharing::remembered() const {
 }
 
 // Called by "access" while it is locked, so this must not use it.
-void Sharing::save(const std::vector<Device>& devices) const {
+void Sharing::save(const std::vector<Device>& devices, const std::string& passwordHash) const {
     if (options_.sharingFile.empty()) return;
     json list = json::array();
     for (const auto& d : devices)
         list.push_back({{"id", d.id}, {"name", d.name}, {"token", d.token}, {"seen", d.seen}});
     std::scoped_lock lock(mutex_);
-    writeFile(options_.sharingFile, json{{"on", remembered_}, {"devices", list}}.dump());
+    json saved{{"on", remembered_}, {"devices", list}};
+    if (!passwordHash.empty()) saved["password"] = passwordHash;
+    writeFile(options_.sharingFile, saved.dump());
 }
 
 bool Sharing::start() {
@@ -136,16 +142,20 @@ std::vector<std::string> Sharing::urls() const {
 }
 
 // Opens the page and pairs in one step. The code is after the "#", so browsers
-// do not send it to the server or keep it in the address of other requests.
+// do not send it to the server or keep it in the address of other requests. If there is a
+// password, it only opens the page, which then asks for that.
 std::string Sharing::pairingLink() const {
     const auto all = urls();
-    return all.empty() ? "" : all[0] + "/#/pair/" + access_.code();
+    if (all.empty()) return "";
+    const auto code = access_.code();
+    return all[0] + (code.empty() ? "/" : "/#/pair/" + code);
 }
 
 json Sharing::state() const {
     json devices = json::array();
     for (const auto& d : access_.devices()) devices.push_back({{"id", d.id}, {"name", d.name}, {"seen", d.seen}});
-    json body{{"on", port() != 0}, {"urls", urls()}, {"code", access_.code()}, {"devices", devices}};
+    json body{{"on", port() != 0}, {"urls", urls()}, {"code", access_.code()}, {"devices", devices},
+              {"password", access_.hasPassword()}};
     std::scoped_lock lock(mutex_);
     body["problem"] = problem_;
     return body;
@@ -162,10 +172,13 @@ void Sharing::setToken(httplib::Response& res, const std::string& token) {
 }
 
 void Sharing::deviceRoutes(httplib::Server& http) {
+    // Anyone may ask, so that the page knows what to ask for.
+    http.Get("/api/pair", [this](const auto&, auto& res) { send(res, {{"password", access_.hasPassword()}}); });
     http.Post("/api/pair", [this](const auto& req, auto& res) {
         const auto code = field<std::string>(json::parse(req.body, nullptr, false), "code");
         if (!code) return fail(res, 400, "A code is required");
         const auto token = access_.pair(*code, deviceName(req.get_header_value("User-Agent")));
+        if (!token && access_.hasPassword()) return fail(res, 403, "Wrong password. After five tries, wait one minute.");
         if (!token) return fail(res, 403, "Wrong code. After five tries, wait one minute.");
         setToken(res, *token);
         res.status = 204;
@@ -179,6 +192,14 @@ void Sharing::hostRoutes(httplib::Server& http, const SendState& sendState) {
     });
     http.Post("/api/sharing/remove", [this, sendState](const auto& req, auto& res) {
         access_.remove(field<std::string>(json::parse(req.body, nullptr, false), "id").value_or(""));
+        sendState(true, res);
+    });
+    http.Post("/api/sharing/password", [this, sendState](const auto& req, auto& res) {
+        const auto password = field<std::string>(json::parse(req.body, nullptr, false), "password");
+        if (!password) return fail(res, 400, "Enter a password");
+        const auto length = decodeUtf8(*password).size();
+        if (length && (length < 6 || length > 100)) return fail(res, 400, "The password must have 6 to 100 characters");
+        access_.setPassword(*password);
         sendState(true, res);
     });
     http.Get("/api/sharing/qr", [this](const auto&, auto& res) {

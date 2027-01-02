@@ -105,13 +105,14 @@ target_link_libraries(lazy_core PUBLIC Threads::Threads PRIVATE TagLib::tag SQLi
 
 add_library(lazy_server STATIC src/server/access.cpp src/server/catalog.cpp src/server/converted.cpp
   src/server/discovery.cpp src/server/health_api.cpp src/server/http.cpp src/server/levelling.cpp src/server/library_api.cpp
-  src/server/list_api.cpp src/server/listener.cpp src/server/network.cpp src/server/player_api.cpp src/server/server.cpp
+  src/server/list_api.cpp src/server/listener.cpp src/server/network.cpp src/server/password.cpp
+  src/server/player_api.cpp src/server/server.cpp
   src/server/sharing.cpp src/server/watcher.cpp "${WEB_CPP}")
 target_link_libraries(lazy_server PUBLIC lazy_audio lazy_core
   PRIVATE httplib::httplib nlohmann_json::nlohmann_json
   $<IF:$<TARGET_EXISTS:efsw::efsw-static>,efsw::efsw-static,efsw::efsw>
   unofficial::nayuki-qr-code-generator::nayuki-qr-code-generator)
-target_include_directories(lazy_server SYSTEM PRIVATE "${MDNS_INCLUDE_DIR}")
+target_include_directories(lazy_server SYSTEM PRIVATE "${MDNS_INCLUDE_DIR}" ${FFMPEG_INCLUDE_DIRS})
 if(WIN32)
   target_link_libraries(lazy_server PRIVATE ws2_32 iphlpapi)
 endif()

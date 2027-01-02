@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { pair, post } from './api';
+  import { get, pair, post } from './api';
   import { keepScreenOn } from './background';
   import { later, t, trayWords } from './language.svelte';
   import LanguagePicker from './parts/LanguagePicker.svelte';
@@ -21,6 +21,7 @@
   import Queue from './views/Queue.svelte';
 
   let code = $state('');
+  let usesPassword = $state(false);
   // Set when another copy of Lazy Player opened this page in its own window.
   const home = new URLSearchParams(location.search).get('home') ?? '';
   const links = [
@@ -37,9 +38,16 @@
   ];
   const section = $derived({ album: 'albums', artist: 'artists', genre: 'genres', year: 'years', playlist: 'playlists' }[router.view] ?? router.view);
 
+  // Whether the host wants its password, or the code it shows.
+  async function findOut() {
+    usesPassword = await get<{ password: boolean }>('pair').then((r) => r.password, () => usesPassword);
+    return usesPassword;
+  }
+
   async function submitCode(event: SubmitEvent) {
     event.preventDefault();
-    if (!(await session.attempt(() => pair(code)))) return;
+    const paired = await session.attempt(() => pair(usesPassword ? code.normalize('NFC') : code));
+    if (!paired) return void (await findOut()); // it may have changed meanwhile
     code = '';
     await session.connect();
   }
@@ -57,7 +65,7 @@
     const linkCode = router.view === 'pair' ? router.parts[1] : '';
     if (linkCode) location.replace('#/albums');
     await session.connect();
-    if (!linkCode || !session.needsPairing) return;
+    if (!linkCode || !session.needsPairing || (await findOut())) return;
     if (await session.attempt(() => pair(linkCode))) await session.connect();
   }
 
@@ -70,6 +78,9 @@
   const isHost = $derived(session.host?.isHost ?? false);
   $effect(() => {
     if (isHost) void post('words', trayWords()).catch(() => {}); // the menu then stays as it was
+  });
+  $effect(() => {
+    if (session.needsPairing) void findOut();
   });
   $effect(() => {
     if (router.view === 'pair') void connect();
@@ -86,8 +97,13 @@
   <form class="pair" onsubmit={submitCode}>
     <h1>{t('Connect this device')}</h1>
     {#if session.error}<p class="error" role="alert">{session.error}</p>{/if}
-    <label for="code">{t('Enter the pairing code shown on the host computer.')}</label>
-    <input id="code" bind:value={code} maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" required />
+    {#if usesPassword}
+      <label for="password">{t('Enter the password for this music.')}</label>
+      <input id="password" type="password" bind:value={code} maxlength="100" autocomplete="current-password" required />
+    {:else}
+      <label for="code">{t('Enter the pairing code shown on the host computer.')}</label>
+      <input id="code" class="code" bind:value={code} maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" required />
+    {/if}
     <button class="button primary" type="submit">{t('Connect')}</button>
     {@render goHome()}
     <LanguagePicker />
@@ -224,6 +240,8 @@
     border-radius: 10px;
     background: var(--surface);
     font-size: 1.5rem;
+  }
+  .pair .code {
     letter-spacing: 0.15em;
     text-transform: uppercase;
   }

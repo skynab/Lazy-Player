@@ -22,6 +22,7 @@
 #include "server/catalog.h"
 #include "server/converted.h"
 #include "server/discovery.h"
+#include "server/password.h"
 #include "server/server.h"
 
 using namespace lazy;
@@ -266,7 +267,7 @@ TEST_CASE("only the host can see or change music folders and sharing") {
     CHECK(f.client.Get("/api/albums", headers)->status == 200);
     for (const char* path : {"/api/library", "/api/sharing/qr", "/api/hosts", "/api/covers", "/api/startup"})
         CHECK(f.client.Get(path, headers)->status == 404);
-    for (const char* path : {"startup", "words", "covers/1", "covers/1/remove", "history/clear", "playlist-file", "library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove"})
+    for (const char* path : {"startup", "words", "covers/1", "covers/1/remove", "history/clear", "playlist-file", "library/add", "library/remove", "library/scan", "sharing/on", "sharing/off", "sharing/remove", "sharing/password"})
         CHECK(f.client.Post("/api/" + std::string(path), headers, R"({"path":"/"})", "application/json")->status == 404);
 }
 
@@ -324,6 +325,59 @@ TEST_CASE("a removed device is refused, and its old code no longer works") {
     CHECK(other.Get("/api/state", laptop)->status == 200);
     CHECK(f.server.pairingCode() != code);
     CHECK(other.Post("/api/pair", json{{"code", code}}.dump(), "application/json")->status == 403);
+}
+
+TEST_CASE("with a password, devices have to give it before they can connect") {
+    Fixture f(true);
+    REQUIRE(f.post("/api/sharing/on") == 200);
+    const auto code = f.server.pairingCode();
+    const auto before = f.pair();
+    httplib::Client phone("127.0.0.1", f.server.sharePort());
+    const auto give = [](httplib::Client& client, const std::string& secret) {
+        return client.Post("/api/pair", json{{"code", secret}}.dump(), "application/json");
+    };
+    CHECK(phone.Get("/api/pair")->body == R"({"password":false})");
+    CHECK(f.post("/api/sharing/password") == 400);
+    CHECK(f.post("/api/sharing/password", {{"password", "short"}}) == 400);
+    CHECK(f.post("/api/sharing/password", {{"password", std::string(101, 'x')}}) == 400);
+    CHECK(phone.Get("/api/state", before)->status == 200);
+
+    const std::string password = "Blue \xC3\xA9t\xC3\xA9-7";
+    REQUIRE(f.post("/api/sharing/password", {{"password", password}}) == 200);
+    CHECK(phone.Get("/api/state", before)->status == 401);  // it has to give the password too
+    const auto sharing = f.get("/api/state")["sharing"];
+    CHECK(sharing["password"] == true);
+    CHECK(sharing["code"] == "");
+    CHECK(sharing["devices"].empty());
+    CHECK(phone.Get("/api/pair")->body == R"({"password":true})");
+    CHECK(phone.Get("/api/albums")->status == 401);
+
+    CHECK(give(phone, code)->status == 403);
+    CHECK(give(phone, "")->status == 403);
+    CHECK(give(phone, "blue \xC3\xA9t\xC3\xA9-7")->status == 403);  // capitals count
+    const auto paired = give(phone, password);
+    REQUIRE(paired->status == 204);
+    const auto cookie = paired->get_header_value("Set-Cookie");
+    const httplib::Headers device{{"Cookie", cookie.substr(0, cookie.find(';'))}};
+    CHECK(phone.Get("/api/state", device)->status == 200);
+    CHECK(contents(f.folder.path / "sharing.json").find("Blue") == std::string::npos);
+
+    {  // the next run
+        Server later(f.player, f.catalog, f.options(false));
+        REQUIRE(later.start());
+        CHECK(later.pairingCode().empty());
+        httplib::Client again("127.0.0.1", later.sharePort());
+        CHECK(again.Get("/api/state", device)->status == 200);
+        CHECK(give(again, "wrong one")->status == 403);
+        CHECK(give(again, password)->status == 204);
+    }
+
+    REQUIRE(f.post("/api/sharing/password", {{"password", ""}}) == 200);  // none again
+    CHECK(phone.Get("/api/state", device)->status == 200);
+    CHECK(f.server.pairingCode().size() == 6);
+    CHECK(f.server.pairingCode() != code);
+    CHECK(give(phone, password)->status == 403);
+    f.pair();
 }
 
 TEST_CASE("two devices can stream different songs at once") {
@@ -689,6 +743,28 @@ TEST_CASE("host and origin rules") {
     CHECK_FALSE(isSameOrigin("http://127.0.0.1:9999", "127.0.0.1:7780"));
     CHECK(cookieValue("a=1; lazyplayer=xyz", "lazyplayer") == "xyz");
     CHECK(cookieValue("notlazyplayer=xyz", "lazyplayer").empty());
+}
+
+TEST_CASE("passwords are hashed as the standard says, and never the same way twice") {
+    // Known answers for PBKDF2 with HMAC-SHA-256.
+    CHECK(checkPassword("password", "1:salt:120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"));
+    CHECK(checkPassword("password", "4096:salt:c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"));
+    CHECK_FALSE(checkPassword("Password", "1:salt:120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"));
+    const auto one = hashPassword("secret words"), two = hashPassword("secret words");
+    CHECK(one != two);
+    CHECK(checkPassword("secret words", one));
+    for (const char* broken : {"", ":", "::", "1:salt:", "x:salt:120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b",
+                               "0:salt:120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"})
+        CHECK_FALSE(checkPassword("password", broken));
+}
+
+TEST_CASE("wrong passwords are blocked after five tries too") {
+    Access access;
+    access.setPassword("open sesame");
+    const auto now = Access::Clock::now();
+    for (int i = 0; i < 5; ++i) CHECK_FALSE(access.pair("WRONG", "", now));
+    CHECK_FALSE(access.pair("open sesame", "", now + std::chrono::seconds(59)));
+    CHECK(access.pair("open sesame", "", now + std::chrono::seconds(61)));
 }
 
 TEST_CASE("pairing blocks repeated guesses, then recovers") {

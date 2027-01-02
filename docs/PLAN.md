@@ -175,6 +175,7 @@ DRM-protected WMA and M4P files cannot be played. The scanner will list them as 
 - Network sharing is off until turned on. Until then nothing listens on the network.
 - The host uses one port and other devices use the next. Host-only controls do not exist on the second port.
 - Other devices need a paired token, which can be revoked. Revoking also changes the pairing code.
+- A person can set a password that replaces the code. Setting it revokes every token. Only a salted, slow hash of it is stored (PBKDF2, `src/server/password.cpp`). The connection is plain HTTP, so someone who can watch the network could read the password.
 - Requests use track IDs, never file paths, so clients cannot ask for arbitrary files.
 - The server checks the `Host` and `Origin` headers, so other websites cannot control the player.
 - The program itself never contacts the internet. The host's own page may ask MusicBrainz and the Cover Art Archive for covers, after a button is pressed; its content security policy allows no other site. MusicBrainz allows one question each second.

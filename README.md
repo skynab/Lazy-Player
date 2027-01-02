@@ -86,7 +86,7 @@ Use the "More" button beside a song, or "Add to playlist" on an album. To bring 
 
 ### Other devices
 
-Sharing is off until you turn it on. Open "Other devices" in the menu, choose "Turn sharing on", and point a phone's camera at the QR code. On a computer, open the address shown and enter the pairing code. Devices stay paired until you remove them on the same page. If a removed device is in the middle of a song, that song may finish.
+Sharing is off until you turn it on. Open "Other devices" in the menu, choose "Turn sharing on", and point a phone's camera at the QR code. On a computer, open the address shown and enter the pairing code. Devices stay paired until you remove them on the same page. There you can also set a password that replaces the code. If a removed device is in the middle of a song, that song may finish.
 
 In the queue, choose where the sound comes out: that device, or the host computer's speakers.
 
@@ -109,7 +109,7 @@ build/release/lazyplayer scan --list "path/to/music"
 
 This reads MP3, FLAC, WAV, AIFF, M4A, OGG, Opus and WMA files. It never changes them. Later, `lazyplayer scan` with no folder checks the same folders again and opens only new or changed files. Add `--attention` to list files with missing, garbled or duplicate information.
 
-The library (`library.db`), the queue (`session.json`) and the paired devices (`sharing.json`) are in `%LOCALAPPDATA%\Lazy Player` on Windows, `~/Library/Application Support/Lazy Player` on macOS and `~/.local/share/Lazy Player` on Linux. Use `--data FOLDER` to keep them elsewhere. `sharing.json` holds the keys of your paired devices, so do not share it.
+The library (`library.db`), the queue (`session.json`) and the paired devices (`sharing.json`) are in `%LOCALAPPDATA%\Lazy Player` on Windows, `~/Library/Application Support/Lazy Player` on macOS and `~/.local/share/Lazy Player` on Linux. Use `--data FOLDER` to keep them elsewhere. `sharing.json` holds the keys of your paired devices, and a hash of the password if you set one, so do not share it.
 
 ## Third-party software
 

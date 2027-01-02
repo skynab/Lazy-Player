@@ -28,7 +28,7 @@ public:
     bool remembered() const;  // true if it was on when Lazy Player was last used
     int port() const;  // 0 when not sharing
     std::vector<std::string> urls() const;
-    std::string code() const { return access_.code(); }
+    std::string code() const { return access_.code(); }  // "" if a password is needed instead
     json state() const;
 
     static std::string tokenOf(const httplib::Request& req);
@@ -42,10 +42,11 @@ private:
     struct Saved {
         bool on = false;
         std::vector<Device> devices;
+        std::string passwordHash;
     };
     static Saved read(const std::filesystem::path& file);
     Sharing(const ServerOptions& options, std::function<void(Listener&)> routes, Saved saved);
-    void save(const std::vector<Device>& devices) const;
+    void save(const std::vector<Device>& devices, const std::string& passwordHash) const;
     std::string pairingLink() const;
 
     const ServerOptions& options_;
