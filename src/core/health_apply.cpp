@@ -6,6 +6,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <system_error>
 #include <thread>
 #include <unordered_map>
@@ -69,6 +70,8 @@ std::vector<TagChange> fromText(const std::string& text) {
     return out;
 }
 
+// Makes changes to files, and takes them back. Each kind of change is followed by its undo.
+// What is written down stays in people's libraries, so later versions must still understand it.
 class Worker {
 public:
     Worker(Library& library, WorkResult& result, const Relocated& relocated)
@@ -76,6 +79,12 @@ public:
 
     std::string tool;
     std::int64_t batch = 0;
+
+    // Takes back a change that was written down. Returns why it could not, or "".
+    const char* undo(const FileChange& c) {
+        const auto how = undoFor(c.kind);
+        return how ? (this->*how)(c) : kNotWritten;
+    }
 
     // Renames without ever replacing a file. Returns why it could not, or "".
     const char* rename(const fs::path& from, const fs::path& to) {
@@ -105,6 +114,13 @@ public:
         return "";
     }
 
+    const char* undoMove(const FileChange& c) {
+        if (const char* problem = putBack(c); *problem) return problem;
+        library_.fileMoved(c.target, c.source);
+        isBack(c);
+        return "";
+    }
+
     const char* remove(const FileStep& step) {
         const auto source = fromUtf8(step.source), keep = fromUtf8(step.target);
         std::error_code error;
@@ -127,6 +143,12 @@ public:
         return "";
     }
 
+    const char* undoRemove(const FileChange& c) {
+        if (const char* problem = putBack(c); *problem) return problem;
+        isBack(c);
+        return "";
+    }
+
     const char* saveCover(const FileStep& step) {
         const auto jpeg = library_.artwork(step.artwork);
         const auto target = fromUtf8(step.target);
@@ -141,6 +163,14 @@ public:
         return kNotWritten;
     }
 
+    const char* undoCover(const FileChange& c) {
+        const auto target = fromUtf8(c.target);
+        std::error_code error;
+        // Only if it is still the picture that was put there.
+        if (std::to_string(fs::file_size(target, error)) == c.data && !error) fs::remove(target, error);
+        return fs::exists(target, error) ? kLocked : "";
+    }
+
     const char* embed(const FileStep& step) {
         const auto path = fromUtf8(step.source);
         std::error_code error;
@@ -150,19 +180,27 @@ public:
         return change("embed", step.source, "", [&] { return writePicture(path, jpeg); });
     }
 
+    const char* undoEmbed(const FileChange& c) {
+        const auto source = fromUtf8(c.source);
+        const bool done = !readPicture(source) || writePicture(source, "");
+        rewritten(c.source);
+        return done ? "" : kNotWritten;
+    }
+
     const char* tags(const std::string& source, const std::vector<TagChange>& changes) {
         std::error_code error;
         if (!fs::is_regular_file(fromUtf8(source), error)) return kGone;
         return change("tags", source, toText(changes), [&] { return writeTags(fromUtf8(source), changes); });
     }
 
-    // The sound is the same, so its loudness does not have to be measured again.
-    void rewritten(const std::string& path) {
-        std::error_code error;
-        const auto size = fs::file_size(fromUtf8(path), error);
-        const auto time = fs::last_write_time(fromUtf8(path), error);
-        if (!error)
-            library_.fileRewritten(path, static_cast<std::int64_t>(size), static_cast<std::int64_t>(time.time_since_epoch().count()));
+    const char* undoTags(const FileChange& c) {
+        const auto source = fromUtf8(c.source);
+        auto tags = fromText(c.data);
+        for (auto& tag : tags) std::swap(tag.before, tag.after);
+        const bool made = !std::ranges::all_of(tags, [&](const auto& t) { return readTagValues(source, t.field) == t.after; });
+        const bool done = !made || writeTags(source, tags);
+        rewritten(c.source);
+        return done ? "" : kNotWritten;
     }
 
     void count(const std::string& path, const char* problem) {
@@ -186,7 +224,21 @@ public:
     }
 
 private:
+    using Undo = const char* (Worker::*)(const FileChange&);
+
+    // Every kind of change that can be written down. nullptr if it is not one of them.
+    static Undo undoFor(const std::string& kind) {
+        if (kind == "move") return &Worker::undoMove;
+        if (kind == "remove") return &Worker::undoRemove;
+        if (kind == "cover") return &Worker::undoCover;
+        if (kind == "embed") return &Worker::undoEmbed;
+        if (kind == "tags") return &Worker::undoTags;
+        return nullptr;
+    }
+
+    // Writes down a change before it is made.
     std::int64_t note(const char* kind, const std::string& source, const std::string& target, const std::string& data = "") {
+        if (!undoFor(kind)) throw std::logic_error("a change that cannot be undone");  // so nothing is changed
         const auto now = std::chrono::system_clock::now().time_since_epoch();
         return library_.addChange({0, batch, std::chrono::duration_cast<std::chrono::seconds>(now).count(), tool, kind, source, target, data});
     }
@@ -200,6 +252,30 @@ private:
         }
         rewritten(path);
         return "";
+    }
+
+    // The sound is the same, so its loudness does not have to be measured again.
+    void rewritten(const std::string& path) {
+        std::error_code error;
+        const auto size = fs::file_size(fromUtf8(path), error);
+        const auto time = fs::last_write_time(fromUtf8(path), error);
+        if (!error)
+            library_.fileRewritten(path, static_cast<std::int64_t>(size), static_cast<std::int64_t>(time.time_since_epoch().count()));
+    }
+
+    // Renames a file to what it was. After a crash, the last change may have been written
+    // down but not made.
+    const char* putBack(const FileChange& c) {
+        const auto source = fromUtf8(c.source), target = fromUtf8(c.target);
+        std::error_code error;
+        const bool made = fs::exists(target, error) || !fs::exists(source, error);
+        return made ? rename(target, source) : "";
+    }
+
+    void isBack(const FileChange& c) {
+        const auto now = library_.trackIds({c.source});
+        if (relocated_ && !now.empty()) relocated_(now[0], now[0], c.source);
+        removeEmpty(fromUtf8(c.target).parent_path());
     }
 
     Library& library_;
@@ -334,36 +410,11 @@ WorkResult undoLast(Library& library, const Library::Progress& progress, const R
             result.stopped = true;
             break;
         }
-        const auto source = fromUtf8(c.source), target = fromUtf8(c.target);
+        const char* problem = worker.undo(c);
         std::error_code error;
-        const char* problem = "";
-        if (c.kind == "move" || c.kind == "remove") {
-            // After a crash, the last change may have been written down but not made.
-            const bool made = fs::exists(target, error) || !fs::exists(source, error);
-            if (made) problem = worker.rename(target, source);
-            if (!*problem) {
-                if (c.kind == "move") library.fileMoved(c.target, c.source);
-                const auto now = library.trackIds({c.source});
-                if (relocated && !now.empty()) relocated(now[0], now[0], c.source);
-                worker.removeEmpty(target.parent_path());
-            }
-        } else if (c.kind == "cover") {
-            // Only if it is still the picture that was put there.
-            if (std::to_string(fs::file_size(target, error)) == c.data && !error) fs::remove(target, error);
-            if (fs::exists(target, error)) problem = kLocked;
-        } else if (c.kind == "embed") {
-            if (readPicture(source) && !writePicture(source, "")) problem = kNotWritten;
-            worker.rewritten(c.source);
-        } else if (c.kind == "tags") {
-            auto tags = fromText(c.data);
-            for (auto& tag : tags) std::swap(tag.before, tag.after);
-            const bool made = !std::ranges::all_of(tags, [&](const auto& t) { return readTagValues(source, t.field) == t.after; });
-            if (made && !writeTags(source, tags)) problem = kNotWritten;
-            worker.rewritten(c.source);
-        }
         // A change that cannot be undone is given up, so that it does not stand in the way of
         // older ones. A file that was taken away stays listed until it is back or deleted.
-        if (!*problem || c.kind != "remove" || !fs::exists(target, error)) library.dropChange(c.id);
+        if (!*problem || c.kind != "remove" || !fs::exists(fromUtf8(c.target), error)) library.dropChange(c.id);
         worker.count(c.source.empty() ? c.target : c.source, problem);
     }
     return result;

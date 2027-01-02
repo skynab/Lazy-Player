@@ -426,3 +426,71 @@ TEST_CASE("a stopped job can still be undone") {
     CHECK(m.undo().done == 2);
     CHECK(m.all() == before);
 }
+
+// The records are in people's libraries, so later versions must go on understanding these.
+TEST_CASE("changes that an earlier version wrote down can be undone") {
+    Music m;
+    auto& l = *m.library;
+    const auto at = [&](const std::string& name) { return toUtf8((m.root / fromUtf8(name)).make_preferred()); };
+    const auto aside = std::string(kRemovedFolder) + "/old/b.mp3";
+    m.add("new/a.mp3", song("S", "New", "Al", "1", {{"COMPOSER", "Added"}}));
+    m.add(aside, song("T", "Ann", "Al", "2"));
+    m.add("old/still.mp3", song("U", "Ann", "Al", "3"));
+    m.write("new/cover.jpg", "12345");
+    m.write("new/other.jpg", "changed since");
+    m.scan();
+
+    const auto write = [&](const char* kind, const std::string& source, const std::string& target, const std::string& data) {
+        l.addChange({0, 1, 1700000000, "organise", kind, source, target, data});
+    };
+    write("tags", at("old/a.mp3"), "",
+          "ARTIST\x1e\x1f" "Ann\x1e\x1f" "New\x1d" "COMPOSER\x1e\x1e\x1f" "Added\x1d");
+    write("move", at("old/a.mp3"), at("new/a.mp3"), "");
+    write("remove", at("old/b.mp3"), at(aside), "");
+    write("cover", "", at("new/cover.jpg"), "5");
+    write("cover", "", at("new/other.jpg"), "5");             // no longer the picture that was put there
+    write("move", at("old/still.mp3"), at("new/still.mp3"), "");  // written down, but not made before a crash
+    CHECK(l.removedFiles().size() == 1);
+
+    const auto result = undoLast(l);
+    CHECK(result.undone);
+    CHECK(result.tool == "organise");
+    CHECK(result.done == 5);
+    REQUIRE(result.failed.size() == 1);
+    CHECK(result.failed[0].path == at("new/other.jpg"));
+    CHECK(m.names() == Names{"new/other.jpg", "old/a.mp3", "old/b.mp3", "old/still.mp3"});
+    CHECK(readTagValues(m.root / "old/a.mp3", "ARTIST") == std::vector<std::string>{"Ann"});
+    CHECK(readTagValues(m.root / "old/a.mp3", "COMPOSER").empty());
+    CHECK(l.lastBatch().empty());
+
+    // A picture inside a song.
+    const auto song = m.root / "old/a.mp3";
+    REQUIRE(writePicture(song, "\xFF\xD8\xFF\xE0 not really a picture"));
+    REQUIRE(readPicture(song));
+    write("embed", at("old/a.mp3"), "", "");
+    CHECK(undoLast(l).done == 1);
+    CHECK_FALSE(readPicture(song));
+}
+
+TEST_CASE("changes are written down in the same way as by earlier versions") {
+    Music m;
+    m.add("good/1.mp3", song("S", "The Beatles", "Help", "1"));
+    m.add("good/2.mp3", song("T", "The Beatles", "Help", "2"));
+    const auto path = toUtf8(m.add("good/3.mp3", song("U", "beatles", "Help", "3")).make_preferred());
+    m.scan();
+    REQUIRE(applyPlan(*m.library, planNames(*m.library, kGoOn)).done == 1);
+    auto changes = m.library->lastBatch();
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].tool == "names");
+    CHECK(changes[0].kind == "tags");
+    CHECK(changes[0].source == path);
+    CHECK(changes[0].data == "ARTIST\x1e\x1f" "beatles\x1e\x1f" "The Beatles\x1d");
+
+    m.library->scan();
+    REQUIRE(applyPlan(*m.library, planLayout(*m.library, Layout::Keep, true, kGoOn)).done == 3);
+    changes = m.library->lastBatch();
+    REQUIRE(changes.size() == 3);
+    CHECK(changes[0].kind == "move");
+    CHECK(changes[0].source == path);
+    CHECK(changes[0].target == toUtf8(m.root / "good" / "03 - U.mp3"));
+}
