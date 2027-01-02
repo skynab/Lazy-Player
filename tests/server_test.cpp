@@ -32,6 +32,18 @@ namespace fs = std::filesystem;
 static const fs::path kTrack = fs::path(TEST_DATA_DIR) / "tone.flac";
 
 namespace {
+// Waits until "check" is true, and returns false if it never is. Long, because a busy computer
+// can be many times slower than usual; when all is well, it ends as soon as the work does.
+template <typename Check>
+bool waitUntil(const Check& check) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+    while (!check()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+}
+
 // A data folder that is deleted after the test.
 struct TempFolder {
     fs::path path = fs::temp_directory_path() /
@@ -97,9 +109,11 @@ struct Fixture {
         }
         { std::ofstream(folder.path / "music/Ann/Two/02 - d.wma", std::ios::trunc) << "damaged"; }
         REQUIRE(post("/api/library/add", {{"path", toUtf8(folder.path / "music")}}) == 200);
-        for (int i = 0; i < 500 && catalog.status().running; ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        REQUIRE_FALSE(catalog.status().running);
+        waitForScan();
+    }
+    // Also waits for the file changes that a scan follows.
+    void waitForScan() {
+        REQUIRE(waitUntil([&] { return !catalog.status().running; }));
     }
 };
 }  // namespace
@@ -564,9 +578,7 @@ TEST_CASE("even volume, lyrics and history work over the API") {
     CHECK(f.get(url + "/level")["level"] == 1);
     CHECK(f.post("/api/levelling", {{"value", "loud"}}) == 400);
     REQUIRE(f.post("/api/levelling", {{"value", "songs"}}) == 200);
-    for (int i = 0; i < 500 && f.catalog.read([](const Library& l) { return l.unmeasured(); }); ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    CHECK(f.catalog.read([](const Library& l) { return l.unmeasured(); }) == 0);
+    CHECK(waitUntil([&] { return f.catalog.read([](const Library& l) { return l.unmeasured(); }) == 0; }));
     CHECK(f.get(url + "/level")["level"].get<double>() != 1);
     CHECK(f.get("/api/state")["levelling"]["mode"] == "songs");
     {
@@ -593,9 +605,9 @@ TEST_CASE("new music is noticed without asking") {
     Fixture f(true);
     f.addMusic();
     const auto wait = [&](int tracks) {
-        for (int i = 0; i < 1200; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(10)))
-            if (f.catalog.read([](const Library& l) { return l.counts().tracks - l.counts().unavailable; }) == tracks) return true;
-        return false;
+        return waitUntil([&] {
+            return f.catalog.read([](const Library& l) { return l.counts().tracks - l.counts().unavailable; }) == tracks;
+        });
     };
     REQUIRE(wait(4));
     fs::create_directories(f.folder.path / "music/Bob/Vol. 2");
@@ -603,7 +615,7 @@ TEST_CASE("new music is noticed without asking") {
     CHECK(wait(5));
     fs::remove_all(f.folder.path / "music/Ann/One");
     CHECK(wait(3));
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    f.waitForScan();  // the songs are gone before the scan ends
     const auto version = f.catalog.status().version;
     { std::ofstream(f.folder.path / "music/notes.txt") << "not music"; }
     std::this_thread::sleep_for(std::chrono::milliseconds(4000));
@@ -782,10 +794,6 @@ TEST_CASE("pairing blocks repeated guesses, then recovers") {
 TEST_CASE("file health works on the host, moves what is in the queue, and can be undone") {
     Fixture f(true);
     f.addMusic();
-    const auto wait = [&] {
-        for (int i = 0; i < 500 && f.catalog.status().running; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        REQUIRE_FALSE(f.catalog.status().running);
-    };
     const auto plan = [&](const json& body) {
         const auto response = f.client.Post("/api/health/plan", body.dump(), "application/json");
         REQUIRE(response);
@@ -801,7 +809,7 @@ TEST_CASE("file health works on the host, moves what is in the queue, and can be
     CHECK(f.post("/api/health/apply", {{"id", list["id"]}, {"items", json::array()}}) == 400);
     REQUIRE(f.post("/api/health/apply", {{"id", list["id"]}, {"items", {0, 1, 2, 99}}}) == 200);
     CHECK(f.post("/api/health/apply", {{"id", list["id"]}, {"items", {0}}}) == 409);  // only once
-    wait();
+    f.waitForScan();
     CHECK(f.get("/api/health")["result"]["done"] == 3);
 
     const auto album = f.get("/api/albums")[0]["id"].get<int>();
@@ -814,7 +822,7 @@ TEST_CASE("file health works on the host, moves what is in the queue, and can be
     CHECK(list["leftOut"] == 1);  // the damaged one
     REQUIRE(list["items"].size() == 3);
     REQUIRE(f.post("/api/health/apply", {{"id", list["id"]}, {"items", {0, 1, 2}}}) == 200);
-    wait();
+    f.waitForScan();
     auto health = f.get("/api/health");
     CAPTURE(health.dump());
     CHECK(health["undo"]["tool"] == "organise");
@@ -824,7 +832,7 @@ TEST_CASE("file health works on the host, moves what is in the queue, and can be
     CHECK(health["result"]["done"] == 3);
 
     REQUIRE(f.post("/api/health/undo") == 200);
-    wait();
+    f.waitForScan();
     CHECK(f.player.queue().at(0).path == old);
     CHECK(fs::exists(old));
 }
@@ -840,8 +848,7 @@ TEST_CASE("a song with both another artist and another album spelling is one fil
     tag("Ann/One/02 - b.mp3", "ANN", "ONE");
     tag("Ann/Two/01 - c.mp3", "Ann", "One");
     REQUIRE(f.post("/api/library/scan") == 200);
-    for (int i = 0; i < 500 && f.catalog.status().running; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    REQUIRE_FALSE(f.catalog.status().running);
+    f.waitForScan();
 
     const auto response = f.client.Post("/api/health/plan", R"({"tool":"names"})", "application/json");
     REQUIRE(response);
