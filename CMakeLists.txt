@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LazyPlayer VERSION 0.9.0 LANGUAGES C CXX)
+project(LazyPlayer VERSION 0.8.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC)
   enable_language(OBJCXX)

@@ -109,9 +109,16 @@ jobs:
       - name: Keep FFmpeg's source code
         if: runner.os == 'Linux'
         run: cp "$VCPKG_ROOT"/downloads/ffmpeg-ffmpeg-*.tar.gz build/release/packages/
+      - name: Read the version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -nE 's/^project\(LazyPlayer VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.os }}
+          name: Lazy-Player-${{ steps.version.outputs.version }}-${{ matrix.os }}
           if-no-files-found: error
           path: |
             build/release/packages/LazyPlayer-*
