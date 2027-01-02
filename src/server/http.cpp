@@ -22,6 +22,8 @@ std::string mimeType(const std::filesystem::path& path) {
     if (ext == ".js") return "text/javascript; charset=utf-8";
     if (ext == ".css") return "text/css; charset=utf-8";
     if (ext == ".svg") return "image/svg+xml";
+    if (ext == ".png") return "image/png";
+    if (ext == ".webmanifest") return "application/manifest+json";
     if (ext == ".flac") return "audio/flac";
     if (ext == ".mp3") return "audio/mpeg";
     if (ext == ".wav") return "audio/wav";

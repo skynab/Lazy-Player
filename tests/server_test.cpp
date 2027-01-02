@@ -125,6 +125,8 @@ static std::string contents(const fs::path& path) {
 
 TEST_CASE("the host gets the page, the state and the controls") {
     Fixture f(true);
+    CHECK(f.client.Get("/apple-touch-icon.png")->get_header_value("Content-Type") == "image/png");
+    CHECK(f.client.Get("/app.webmanifest")->get_header_value("Content-Type") == "application/manifest+json");
     auto page = f.client.Get("/");
     REQUIRE(page);
     CHECK(page->status == 200);

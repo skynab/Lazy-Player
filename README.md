@@ -1,5 +1,7 @@
 # Lazy Player
 
+<img src="web/src/icon.svg" alt="" width="96">
+
 An at-home music player. One computer holds the music; other devices in the house can play it from a browser.
 
 The [guide](docs/GUIDE.md) explains how to install and use it. The [plan](docs/PLAN.md) shows what is done. It can:

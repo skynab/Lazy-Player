@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { get, pair, post } from './api';
+  import icon from './icon.svg';
   import { keepScreenOn } from './background';
   import { later, t, trayWords } from './language.svelte';
   import LanguagePicker from './parts/LanguagePicker.svelte';
@@ -95,6 +96,7 @@
 
 {#if session.needsPairing}
   <form class="pair" onsubmit={submitCode}>
+    <img src={icon} alt="" width="72" height="72" />
     <h1>{t('Connect this device')}</h1>
     {#if session.error}<p class="error" role="alert">{session.error}</p>{/if}
     {#if usesPassword}
@@ -111,7 +113,7 @@
 {:else}
   <div class="shell">
     <nav aria-label={t('Library')}>
-      <p class="brand">Lazy Player</p>
+      <p class="brand"><img src={icon} alt="" width="28" height="28" />Lazy Player</p>
       {#each links as [view, label] (view)}
         <a href={`#/${view}`} aria-current={section === view ? 'page' : undefined}>{t(label)}</a>
       {/each}
@@ -183,6 +185,9 @@
     overflow-y: auto;
   }
   .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0 0 16px;
     padding: 0 10px;
     font-weight: 700;

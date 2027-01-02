@@ -55,7 +55,7 @@ find_program(NPM_EXECUTABLE NAMES npm.cmd npm REQUIRED)
 set(WEB_DIR "${CMAKE_SOURCE_DIR}/web")
 set(WEB_OUT "${CMAKE_BINARY_DIR}/web-dist")
 set(WEB_CPP "${CMAKE_BINARY_DIR}/web_assets.cpp")
-file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS "${WEB_DIR}/src/*" "${CMAKE_SOURCE_DIR}/third_party/licenses/*"
+file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS "${WEB_DIR}/src/*" "${WEB_DIR}/public/*" "${CMAKE_SOURCE_DIR}/third_party/licenses/*"
      "${CMAKE_SOURCE_DIR}/docs/GUIDE*.md")
 
 add_custom_command(
@@ -143,6 +143,8 @@ if(WIN32)
   target_link_options(lazyplayer_window PRIVATE /ENTRY:wmainCRTStartup)
   target_link_libraries(lazyplayer_window PRIVATE lazy_app)
   target_link_libraries(lazy_app PUBLIC advapi32 comctl32 shell32 runtimeobject)
+  set_source_files_properties(src/desktop/resources/app.rc PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/desktop/resources/icon.ico")
   foreach(app lazyplayer lazyplayer_window)
     target_sources(${app} PRIVATE src/desktop/resources/app.rc)
     target_compile_definitions(${app} PRIVATE LAZY_VERSION="${PROJECT_VERSION}"
